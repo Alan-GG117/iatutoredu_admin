@@ -1,0 +1,216 @@
+# Flujo de Trabajo — Microservicio Administrativo (`iatutoredu_admin`)
+
+**Servicio:** Backend Administrativo / Transaccional  
+**Tecnologías:** Java 21, Spring Boot 4.x, Spring Data JPA, Spring Security, MySQL, Maven  
+**Arquitectura base:** Arquitectura Limpia / Hexagonal (Puertos y Adaptadores)  
+**Documento base:** `ANALISIS_TECNICO.md` y `docs/database/schema.sql`
+
+---
+
+## 1. Diagrama de Fases de Construcción
+
+```
+[Fase 0: Cimientos, Base de Datos y Estructura]
+               │
+               ▼
+[Fase 1: Identidad, Roles y Seguridad Base]
+               │
+               ▼
+[Fase 2: Dominio Académico y Trayectoria]
+               │
+               ▼
+[Fase 3: CRM y Expedientes de Estudiantes]
+               │
+               ▼
+[Fase 4: Finanzas (Membresías, Pagos y Monedero)]
+               │
+               ▼
+[Fase 5: Operación Humana, Agenda y Soporte]
+               │
+               ▼
+[Fase 6: Eventos y Contratos de Integración con Agente IA]
+```
+
+---
+
+## 2. Detalle de Fases de Implementación
+
+### Fase 0: Cimientos, Configuración y Estructura Hexagonal
+
+* **Objetivo:** Establecer la base del proyecto, conexión con MySQL y manejo global de errores antes de escribir lógica de negocio.
+* **Tareas técnicas:**
+  1. **Configuración de base de datos:**  
+     * Configurar `application.properties` para conexión a MySQL local/remoto.  
+     * Colocar el script DDL de creación en `docs/database/schema.sql` como fuente de verdad.
+     * Ajustar `spring.jpa.hibernate.ddl-auto=validate` o `none` para asegurar consistencia con el script.
+  2. **Estructura de paquetes modular (Hexagonal):**
+     ```text
+     com.creactiva.iatutoreduadmin/
+     ├── identity/
+     ├── academic/
+     ├── crm/
+     ├── finance/
+     ├── operations/
+     └── shared/
+         ├── exception/
+         ├── security/
+         └── utils/
+     ```
+  3. **Manejo transversal de excepciones:**  
+     * Implementar `@RestControllerAdvice` retornando `ProblemDetail` (RFC 7807) para errores 400, 404, 409 y 500.
+
+---
+
+### Fase 1: Identidad, Roles y Perfiles
+
+* **Objetivo:** Implementar la base de usuarios de la que dependen todas las relaciones foráneas del sistema.
+* **Entidades:** `Rol`, `Usuario`, `Estudiante`, `Tutor`, `AsesorAcademico`.
+* **Reglas críticas:**
+  * Correo electrónico único y con formato válido.
+  * Relación `1:1` con restricción de unicidad (`UNIQUE`) entre `Usuario` y su perfil especializado (`Estudiante`, `Tutor` o `AsesorAcademico`).
+  * Almacenamiento seguro de contraseñas mediante BCrypt.
+* **Entregables:**
+  * Entidades JPA y Repositorios correspondientes.
+  * Servicio y DTOs de registro (`UserRegistrationDto`, `UserProfileResponse`).
+  * Autenticación basada en JWT para emisión de tokens con claims de roles (`ESTUDIANTE`, `TUTOR`, `ASESOR`, `ADMIN`).
+  * Endpoints REST versionados: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/users/{id}`.
+
+---
+
+### Fase 2: Dominio Académico y Trayectoria
+
+* **Objetivo:** Administrar asignaturas, mallas curriculares, planes personalizados y el progreso del alumno.
+* **Entidades:** `Materia`, `PlanAcademico`, `DetallePlan`, `ProgresoAcademico`, `Evaluacion`, `ActividadTarea`.
+* **Reglas críticas:**
+  * Cada plan académico pertenece a un único estudiante.
+  * El progreso debe poder reportarse tanto de forma global como desglosado por materia/tema.
+  * Toda actividad completada debe actualizar el avance académico.
+* **Entregables:**
+  * CRUD de asignaturas y catálogo de materias.
+  * Creación y asignación de planes académicos a estudiantes.
+  * Casos de uso para registrar resultados de evaluaciones y actualizar el porcentaje de avance.
+  * Endpoints: `/api/v1/academic/plans/{studentId}`, `/api/v1/academic/progress/{studentId}`.
+
+---
+
+### Fase 3: CRM y Expedientes de Estudiantes
+
+* **Objetivo:** Gestionar el ciclo documental del alumno, la supervisión del asesor y la detección de abandono.
+* **Entidades:** `Documento`, `ExpedienteEstudiante` (o extensión de datos de `Estudiante`).
+* **Reglas críticas:**
+  * Máquina de estados obligatoria para el expediente:  
+    `NUEVO` $\rightarrow$ `EN_REVISION` $\rightarrow$ `APROBADO` $\rightarrow$ `ACTIVO` $\rightarrow$ `INACTIVO`.
+  * La aprobación requiere verificación de documentación previa.
+  * Detección automática: Si un estudiante suma 7 días consecutivos sin actividad, se debe marcar una alerta para el asesor asignado.
+* **Entregables:**
+  * Servicio de transición de estados validando permisos de rol.
+  * Módulo de carga y verificación de metadatos de documentos.
+  * Tarea programada (`@Scheduled`) o servicio de consulta para auditoría de inactividad de 7 días.
+  * Endpoints: `PATCH /api/v1/crm/students/{id}/status`, `GET /api/v1/crm/alerts/inactivity`.
+
+---
+
+### Fase 4: Finanzas (Membresías, Pagos y Monedero)
+
+* **Objetivo:** Controlar las suscripciones de los alumnos, la integración de pasarela y el saldo para sesiones.
+* **Entidades:** `Membresia`, `Suscripcion`, `Pago`, `Monedero`, `MovimientoMonedero`.
+* **Reglas críticas:**
+  * Normalización del modelo: uso de nombres de columna claros (corregir `id_mondero`).
+  * Todo estudiante tiene un `Monedero` asociado al activarse.
+  * El saldo no puede alterarse directamente; toda variación debe quedar registrada en `MovimientoMonedero` con timestamp inalterable.
+  * Diferenciar cobro de suscripción (recurrente) de retención/abono de saldo en monedero para cobro por minuto.
+* **Entregables:**
+  * Servicios de abono, retención y cobro en monedero con validación transaccional (`@Transactional`).
+  * Webhook listener preparado para confirmaciones de pago (Stripe).
+  * Endpoints: `GET /api/v1/finance/wallet/{studentId}`, `POST /api/v1/finance/wallet/topup`, `POST /api/v1/finance/webhooks/stripe`.
+
+---
+
+### Fase 5: Operación Humana, Agenda y Soporte
+
+* **Objetivo:** Programación de tutorías con docentes, reportes obligatorios de sesión y mesa de ayuda con SLA.
+* **Entidades:** `DisponibilidadTutor`, `CitaSesion`, `ReporteCierre`, `TicketSoporte`.
+* **Reglas críticas:**
+  * Agendar tutoría requiere validar suscripción vigente con beneficio disponible o retener el saldo estimado en el monedero.
+  * El reporte de cierre es obligatorio para que el tutor/asesor cierre la sesión: debe contener temas vistos, obstáculos, comprensión y actividades asignadas.
+  * Medición de SLA en tickets de soporte: tiempo transcurrido desde apertura hasta cierre; meta documentada menor a 24 horas.
+* **Entregables:**
+  * Lógica para agendar citas verificando no-traslape de horarios y validación de fondos/membresía.
+  * Caso de uso para registrar el `ReporteCierre` con validación estricta de campos (`@NotNull`, `@NotBlank`).
+  * Módulo de tickets con cálculo de tiempo de atención.
+  * Endpoints: `POST /api/v1/tutoring/bookings`, `POST /api/v1/tutoring/sessions/{id}/closure-report`, `POST /api/v1/support/tickets`.
+
+---
+
+### Fase 6: Eventos y Contratos de Integración (Agente IA)
+
+* **Objetivo:** Comunicar el backend transaccional con el microservicio conversacional Python/FastAPI.
+* **Componentes:** Publicadores y consumidores de mensajería (RabbitMQ / Spring AMQP).
+* **Eventos a modelar (Java Records):**
+  * `SuscripcionActivadaEvent` (id_estudiante, tipo_membresia, fecha_vigencia)
+  * `NivelProgresoActualizadoEvent` (id_estudiante, id_materia, nuevo_porcentaje)
+  * `TutorHumanoSolicitadoEvent` (id_estudiante, motivo, contexto_conversacion)
+  * `RiesgoAbandonoDetectadoEvent` (id_estudiante, dias_inactivo)
+* **Entregables:**
+  * Configuración de exchanges y colas en Spring Boot.
+  * Endpoints internos de lectura rápida bajo `/api/v1/internal/*` protegidos por Service Token o API Key para consultas directas del agente IA (lectura de perfil o estatus de suscripción).
+
+---
+---
+
+## Anexo: alineacion del flujo con el esquema MySQL existente
+
+Este anexo complementa las fases anteriores tras revisar `docs/database/schema.sql`. El mismo DDL existe en `src/main/resources/schema.sql` y ambos archivos son identicos en esta revision; mantener una unica fuente de verdad o documentar claramente el proceso para evitar que diverjan.
+
+### Controles previos a ejecutar el DDL
+
+- El script es destructivo: desactiva `FOREIGN_KEY_CHECKS` y elimina todas las tablas antes de recrearlas. Ejecutarlo borra los datos existentes. Tratarlo solo como esquema de arranque en una base desechable; no usarlo como mecanismo de actualizacion ni en un entorno con datos. Antes de persistir datos, acordar migraciones versionadas y respaldos.
+- El DDL declara MySQL 8.0+ / MariaDB. Confirmar el motor y version objetivo; validar el esquema contra esa version antes de habilitar `ddl-auto=validate`.
+- Usar usuario de base de datos con privilegios minimos para la aplicacion y separar credenciales de administracion/esquema de las credenciales runtime. No almacenar secretos en el repositorio.
+- Revisar las acciones `ON DELETE CASCADE`: actualmente pueden borrar perfiles, monederos/movimientos, documentos, chats, tickets, reservas y sesiones vinculadas. Definir politica de baja/retencion antes de usar datos reales; pagos y trazas de sesiones necesitan preservar auditoria.
+
+### Trabajo por fase a partir del modelo actual
+
+**Fase 1 - Identidad y seguridad**
+
+El DDL incluye `ROL`, `USUARIO`, `ESTUDIANTE`, `TUTOR` y `ASESOR_ACADEMICO`; `correo` es unico y `contrasena_hash` existe. El flujo debe verificar BCrypt al persistir y nunca exponer el hash en DTOs. Auth0 esta omitido en el prototipo. La implementacion inicial usa JWT local firmado con `JWT_SECRET`; la recuperacion de contrasena, matriz completa de permisos y procesos de alta de tutor/asesor/administrador siguen fuera de esta fase. El registro publico crea solamente estudiantes y no acepta el rol desde el cliente.
+
+**Fase 2 - Dominio academico**
+
+El DDL cubre `MATERIA`, `PLAN_ACADEMICO`, `DETALLE_PLAN`, `PROGRESO_ACADEMICO`, `EVALUACION` y `ACTIVIDAD_TAREA`, pero no codifica granularidad por tema/materia para todo el progreso. Antes de los casos de uso, acordar la formula y el nivel de detalle; revisar tambien limites de porcentaje 0-100 y unicidad de materia por plan. Evaluaciones no incluyen fecha, materia/tipo ni maximo de puntaje, y planes no tienen estado/fechas/version en este esquema.
+
+**Fase 3 - CRM y expedientes**
+
+El DDL tiene `ESTUDIANTE.estatus`, `DOCUMENTO` y `ASESOR_ACADEMICO`, pero no una entidad de expediente, asignacion del asesor, estado/revision documental ni historial de transiciones. El Plan Maestro amplia los estados a `NUEVO`, `EN_REVISION`, `DOCUMENTACION_PENDIENTE`, `ENTREVISTA`, `APROBADO`, `ACTIVO`, `INACTIVO` y `EGRESADO/FINALIZADO`; esto reemplaza la secuencia reducida descrita arriba. Definir transiciones y auditoria antes de implementar el flujo. La deteccion de siete dias requiere fuente de actividad/ultimo acceso que tampoco aparece en el DDL.
+
+**Fase 4 - Finanzas**
+
+El DDL actual solo modela catalogo `MEMBRESIA`, `PAGO`, `MONEDERO` y `MOVIMIENTO_MONEDERO`. No existe `SUSCRIPCION`, beneficios, vigencia, retenciones/reservas de saldo, estado/id externo del pago, devoluciones ni idempotencia. Auth0 y Stripe se omiten en el primer prototipo: quitar del alcance del prototipo el webhook Stripe descrito en la fase 4. El alcance restante de pagos debe decidirse (excluir, simular o registrar sin transaccion real) antes de desarrollar endpoints.
+
+El saldo no debe actualizarse fuera de una transaccion que registre el movimiento correspondiente. Acordar montos estrictamente positivos, bloqueo/concurrencia, saldo no negativo, reintentos idempotentes y reconciliacion. `tipo_movimiento` solo permite `ABONO`/`CARGO`; no representa retenciones, liberaciones o reembolsos. No persistir numeros de tarjeta ni CVV.
+
+**Fase 5 - Agenda y soporte**
+
+El DDL tiene `RESERVA_HORA_TUTOR`, `SESION` y `SOPORTE`, pero la reserva no tiene fecha/hora ni duracion, la sesion no referencia la reserva y no hay disponibilidad del tutor ni reporte de cierre. `inicio` y `fin` tampoco tienen restriccion de orden/traslape. `SOPORTE` no tiene marcas de tiempo para medir el SLA menor a 24 horas. Completar el modelo y definir reglas antes de implementar los casos de uso y de asumir que las entidades descritas en la fase ya existen.
+
+**Conversaciones y documentos**
+
+`HISTORIAL_CHAT` solo almacena estudiante y ultima actualizacion; no representa conversaciones ni mensajes. `DOCUMENTO` solo conserva nombre y tipo, sin estado de revision, ubicacion segura, fecha ni responsable. Definir almacenamiento, control de acceso, retencion y borrado, especialmente por tratarse de datos de estudiantes potencialmente menores.
+
+### Implementacion de Fase 1
+
+- `POST /api/v1/auth/register` registra un estudiante, guarda la contrasena con BCrypt y devuelve un JWT Bearer.
+- `POST /api/v1/auth/login` verifica las credenciales y emite un JWT con identificador y rol.
+- `GET /api/v1/users/{id}` requiere JWT y permite consultar el propio perfil; un usuario con rol ADMIN puede consultar perfiles de terceros.
+- La aplicacion requiere `JWT_SECRET` (minimo 32 bytes UTF-8), `DB_USERNAME` y `DB_PASSWORD`. `JWT_EXPIRATION_SECONDS` es opcional y por defecto es 1800.
+- Al iniciar, se crean si faltan los roles base `ESTUDIANTE`, `TUTOR`, `ASESOR` y `ADMIN`; no se crea automaticamente ningun usuario privilegiado.
+- Auth0 no se integra. `spring-boot-starter-oauth2-resource-server` proporciona soporte JWT; BCrypt ya esta disponible mediante Spring Security.
+
+### Ajuste del orden de construccion
+
+1. Revisar/aprobar el modelo y sus discrepancias con los requerimientos antes de mapear entidades JPA.
+2. Separar DDL inicial de migraciones no destructivas y verificar su aplicacion en una base vacia.
+3. Implementar identidad y perfiles despues de decidir autenticacion y matriz de roles.
+4. No iniciar finanzas ni agenda hasta acordar sus reglas y completar las entidades que faltan.
+5. Mantener las verificaciones de consistencia en persistencia y en casos de uso; las restricciones de base de datos son una segunda barrera, no sustituyen autorizacion ni validacion de negocio.
+
