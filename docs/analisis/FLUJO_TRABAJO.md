@@ -205,6 +205,48 @@ El DDL tiene `RESERVA_HORA_TUTOR`, `SESION` y `SOPORTE`, pero la reserva no tien
 - La aplicacion requiere `JWT_SECRET` (minimo 32 bytes UTF-8), `DB_USERNAME` y `DB_PASSWORD`. `JWT_EXPIRATION_SECONDS` es opcional y por defecto es 1800.
 - Al iniciar, se crean si faltan los roles base `ESTUDIANTE`, `TUTOR`, `ASESOR` y `ADMIN`; no se crea automaticamente ningun usuario privilegiado.
 - Auth0 no se integra. `spring-boot-starter-oauth2-resource-server` proporciona soporte JWT; BCrypt ya esta disponible mediante Spring Security.
+- Los tokens se firman explicitamente con HS256 (ver `docs/Reparaciones/arreglosFase1.md`).
+
+### Implementacion de Fase 2
+
+Decisiones aprobadas para esta fase (11-nov-2026):
+
+- **Sin cambios al esquema.** Se usan las tablas existentes `MATERIA`, `PLAN_ACADEMICO`, `DETALLE_PLAN`, `PROGRESO_ACADEMICO`, `EVALUACION` y `ACTIVIDAD_TAREA`.
+- **Calculo del avance:**
+  - Global = actividades `COMPLETADA` / actividades totales del estudiante x 100, redondeado a 2 decimales (0 si no hay actividades). Se recalcula y persiste en `PROGRESO_ACADEMICO` cada vez que se asigna o completa una actividad.
+  - Por materia = estado de cada materia del plan en `DETALLE_PLAN` (`PENDIENTE`, `EN_CURSO`, `COMPLETADA`), actualizado por el asesor.
+- **Un plan academico por estudiante**, validado en la capa de aplicacion (el esquema no lo restringe). Reestructurar el plan conserva el estado de las materias que permanecen y agrega las nuevas como `PENDIENTE`; no se permiten materias repetidas.
+- **Evaluaciones** sin ampliar: solo puntaje (0 a 100, dos decimales) y retroalimentacion opcional. Generar el diagnostico, el plan o el quiz (RF-12, RF-13, RF-14 y RF-16) corresponde al agente IA; este servicio solo registra resultados.
+- **Estados de actividad:** `PENDIENTE` y `COMPLETADA`. Completar una actividad dos veces devuelve 409.
+- **Permisos:**
+
+| Operacion | ESTUDIANTE | ASESOR | ADMIN |
+|---|---|---|---|
+| Consultar catalogo de materias | Si | Si | Si |
+| Crear/editar/eliminar materias | No | No | Si |
+| Crear, reestructurar plan y cambiar estado de materia | No | Si | Si |
+| Asignar actividades y registrar evaluaciones | No | Si | Si |
+| Consultar plan, progreso, actividades y evaluaciones | Solo los propios | Si | Si |
+| Completar actividad | Solo las propias | Si | Si |
+
+  TUTOR no tiene acceso a datos academicos de estudiantes en esta fase (pendiente de la matriz de permisos).
+- No se puede eliminar una materia asignada a un plan (409).
+- El modulo academico no depende de las entidades de `identity`: consulta `ESTUDIANTE` mediante `StudentDirectoryPort` para validar existencia y propiedad.
+
+Endpoints (todos requieren JWT; `studentId` es `ESTUDIANTE.id_estudiante`):
+
+| Metodo | Ruta | Descripcion |
+|---|---|---|
+| GET | `/api/v1/academic/subjects` y `/{id}` | Catalogo de materias |
+| POST / PUT / DELETE | `/api/v1/academic/subjects[/{id}]` | Gestion del catalogo |
+| GET / POST / PUT | `/api/v1/academic/plans/{studentId}` | Consultar, crear y reestructurar el plan |
+| PATCH | `/api/v1/academic/plans/{studentId}/subjects/{subjectId}` | Cambiar el estado de una materia del plan |
+| GET | `/api/v1/academic/progress/{studentId}` | Avance global y por materia |
+| GET / POST | `/api/v1/academic/activities/{studentId}` | Listar y asignar actividades |
+| PATCH | `/api/v1/academic/activities/{studentId}/{activityId}/complete` | Completar actividad y recalcular el avance |
+| GET / POST | `/api/v1/academic/evaluations/{studentId}` | Listar y registrar evaluaciones |
+
+Pruebas: unitarias de dominio y servicios, mas pruebas de integracion HTTP sobre H2 en modo MySQL (`src/test/resources/application.properties`, solo para pruebas). En H2 el esquema se genera desde las entidades, por lo que la compatibilidad con `schema.sql` en MySQL (`ddl-auto=validate`) debe verificarse al arrancar contra la base real.
 
 ### Ajuste del orden de construccion
 

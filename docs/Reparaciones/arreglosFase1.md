@@ -72,3 +72,18 @@ Sin credenciales válidas no fue posible confirmar que la base `iatutoredu_db` e
    - Opcionales: `DB_URL` (por defecto `jdbc:mysql://localhost:3306/iatutoredu_db`), `JWT_EXPIRATION_SECONDS` (por defecto 1800), `SERVER_PORT` (por defecto 8080).
 2. Verificar que el esquema de `docs/database/schema.sql` esté aplicado en `iatutoredu_db`.
 3. No registrar credenciales ni secretos en el repositorio (`AGENTS.md`, sección Calidad).
+
+## 7. Corrección aplicada: emisión de JWT (11-nov-2026)
+
+**Síntoma:** con la aplicación ya conectada, `POST /api/v1/auth/register` y `POST /api/v1/auth/login` respondían siempre 500 (`JwtEncodingException: Failed to select a JWK signing key`). Se detectó al escribir las pruebas de integración de la Fase 2.
+
+**Causa:** `identity/adapter/out/security/JwtTokenAdapter` codificaba el token con `JwtEncoderParameters.from(claims)`, sin cabecera. `NimbusJwtEncoder` asume entonces RS256 y no encuentra una clave compatible con el secreto HMAC configurado en `JwtConfiguration`. Se reprodujo de forma aislada: falla sin cabecera y funciona con cabecera HS256.
+
+**Corrección (autorizada por el usuario):** se declara el algoritmo explícitamente, coherente con el decodificador que ya exigía HS256:
+
+```java
+JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+encoder.encode(JwtEncoderParameters.from(header, claims));
+```
+
+**Verificación:** `AuthApiIntegrationTest` registra un estudiante, inicia sesión y usa el token emitido contra un endpoint protegido. Pasa junto con el resto de la suite.
