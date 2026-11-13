@@ -12,4 +12,9 @@ public class TutorEntity {
     @Column(name = "especialidad", nullable = false, length = 100)
     private String specialty;
     protected TutorEntity() { }
+    public TutorEntity(UserEntity user, String specialty) {
+        this.user = user; this.specialty = specialty;
+    }
+    public Integer getId() { return id; }
+    public String getSpecialty() { return specialty; }
 }

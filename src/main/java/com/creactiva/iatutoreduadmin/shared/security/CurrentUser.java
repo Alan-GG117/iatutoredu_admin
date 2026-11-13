@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 /** Usuario autenticado que realiza la peticion: id de USUARIO (subject del JWT) y sus roles. */
 public record CurrentUser(Integer userId, Set<String> roles) {
     public static final String STUDENT = "ESTUDIANTE";
+    public static final String TUTOR = "TUTOR";
     public static final String ADVISOR = "ASESOR";
     public static final String ADMIN = "ADMIN";
     private static final String ROLE_PREFIX = "ROLE_";

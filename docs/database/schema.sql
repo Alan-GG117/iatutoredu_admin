@@ -13,6 +13,7 @@ USE iatutoredu_db;
 -- Desactivar temporalmente revisión de llaves foráneas para evitar conflictos
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS REPORTE_CIERRE;
 DROP TABLE IF EXISTS RESERVA_HORA_TUTOR;
 DROP TABLE IF EXISTS SESION;
 DROP TABLE IF EXISTS HISTORIAL_CHAT;
@@ -205,6 +206,13 @@ CREATE TABLE SOPORTE (
     id_asesor INT NULL,
     estado VARCHAR(30) NOT NULL DEFAULT 'ABIERTO',
     prioridad VARCHAR(20) NOT NULL DEFAULT 'MEDIA',
+    -- Fase 5: contenido del ticket y marcas de tiempo para medir el SLA (RF-28, RF-29)
+    descripcion VARCHAR(2000) NOT NULL,
+    respuesta VARCHAR(2000) NULL,
+    fecha_creacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha_asignacion DATETIME NULL,
+    fecha_primera_respuesta DATETIME NULL,
+    fecha_cierre DATETIME NULL,
     CONSTRAINT fk_soporte_estudiante
         FOREIGN KEY (id_estudiante) REFERENCES ESTUDIANTE(id_estudiante)
         ON UPDATE CASCADE ON DELETE CASCADE,
@@ -276,12 +284,24 @@ CREATE TABLE RESERVA_HORA_TUTOR (
     id_estudiante INT NOT NULL,
     id_tutor INT NOT NULL,
     status VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE',
+    -- Fase 5: datos de la cita y de su cobertura (RF-25, RF-26, RF-27)
+    id_materia INT NOT NULL,
+    inicio DATETIME NOT NULL,
+    duracion_minutos INT NOT NULL,
+    modalidad_cobro VARCHAR(20) NOT NULL,
+    monto DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    fecha_creacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_reserva_duracion CHECK (duracion_minutos >= 15),
+    CONSTRAINT chk_reserva_monto CHECK (monto >= 0),
     CONSTRAINT fk_reserva_estudiante
         FOREIGN KEY (id_estudiante) REFERENCES ESTUDIANTE(id_estudiante)
         ON UPDATE CASCADE ON DELETE CASCADE,
     CONSTRAINT fk_reserva_tutor
         FOREIGN KEY (id_tutor) REFERENCES TUTOR(id_tutor)
-        ON UPDATE CASCADE ON DELETE CASCADE
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_reserva_materia
+        FOREIGN KEY (id_materia) REFERENCES MATERIA(id_materia)
+        ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE = InnoDB;
 
 CREATE TABLE SESION (
@@ -291,10 +311,36 @@ CREATE TABLE SESION (
     inicio DATETIME NOT NULL,
     fin DATETIME NOT NULL,
     estado VARCHAR(30) NOT NULL DEFAULT 'PROGRAMADA',
+    -- Fase 5: reserva que origino la sesion y liga (simulada) de la clase en linea
+    id_reserva INT NULL UNIQUE,
+    enlace VARCHAR(255) NULL,
+    CONSTRAINT chk_sesion_horario CHECK (fin > inicio),
     CONSTRAINT fk_sesion_estudiante
         FOREIGN KEY (id_estudiante) REFERENCES ESTUDIANTE(id_estudiante)
         ON UPDATE CASCADE ON DELETE CASCADE,
     CONSTRAINT fk_sesion_tutor
         FOREIGN KEY (id_tutor) REFERENCES TUTOR(id_tutor)
-        ON UPDATE CASCADE ON DELETE CASCADE
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_sesion_reserva
+        FOREIGN KEY (id_reserva) REFERENCES RESERVA_HORA_TUTOR(id_reserva)
+        ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+
+-- Fase 5: informe obligatorio de cierre de sesion (RF-24)
+CREATE TABLE REPORTE_CIERRE (
+    id_reporte INT AUTO_INCREMENT PRIMARY KEY,
+    id_sesion INT NOT NULL UNIQUE,
+    id_usuario_autor INT NULL,
+    temas_abordados VARCHAR(2000) NOT NULL,
+    obstaculos VARCHAR(2000) NOT NULL,
+    actividades_sugeridas VARCHAR(2000) NOT NULL,
+    grado_comprension VARCHAR(500) NOT NULL,
+    requiere_continuidad BOOLEAN NOT NULL,
+    fecha_registro DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_reporte_sesion
+        FOREIGN KEY (id_sesion) REFERENCES SESION(id_sesion)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_reporte_autor
+        FOREIGN KEY (id_usuario_autor) REFERENCES USUARIO(id_usuario)
+        ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE = InnoDB;

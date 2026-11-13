@@ -4,7 +4,9 @@ import com.creactiva.iatutoreduadmin.identity.application.port.out.AccessTokenIs
 import com.creactiva.iatutoreduadmin.identity.application.port.out.IdentityPort;
 import com.creactiva.iatutoreduadmin.identity.application.port.out.PasswordHasher;
 import com.creactiva.iatutoreduadmin.identity.domain.Account;
+import com.creactiva.iatutoreduadmin.identity.domain.TutorAccount;
 import com.creactiva.iatutoreduadmin.shared.exception.ApiException;
+import com.creactiva.iatutoreduadmin.shared.security.CurrentUser;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +39,22 @@ public class AuthService {
         Account account = identities.createStudent(name.trim(), normalizedEmail,
                 passwordHasher.hash(rawPassword), program.trim());
         return new AuthResult(account, tokenIssuer.issue(account));
+    }
+
+    /** Alta de tutor por ADMIN (fase 5). No emite token: el tutor inicia sesion con sus credenciales. */
+    @Transactional
+    public TutorAccount registerTutor(CurrentUser requester, String name, String email, String rawPassword,
+                                      String specialty) {
+        if (!requester.isAdmin()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "No tiene permiso para esta operacion.");
+        }
+        String normalizedEmail = normalizeEmail(email);
+        validatePassword(rawPassword);
+        if (identities.emailExists(normalizedEmail)) {
+            throw new ApiException(HttpStatus.CONFLICT, "El correo ya esta registrado.");
+        }
+        return identities.createTutor(name.trim(), normalizedEmail, passwordHasher.hash(rawPassword),
+                specialty.trim());
     }
 
     @Transactional(readOnly = true)

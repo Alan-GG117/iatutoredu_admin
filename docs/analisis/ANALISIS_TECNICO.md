@@ -134,6 +134,26 @@ La fase 3 guarda metadatos de documentos solamente; la recepción y el almacenam
 
 Para la fase 4 se decidió que las transacciones sean simuladas, sin pasarela de pago. La suscripción no tiene tabla propia: es la membresía comprada (`PAGO` con `id_membresia`) y vigente durante `MEMBRESIA.duracion_dias`. La membresía se paga con el saldo del monedero (`MONEDERO.saldo_actual`), y la retención de saldo se representa como un `CARGO`. Comprar otra membresía reemplaza la vigente sin prorrateo. La cancelación de pagos (RF-07) y los reembolsos quedan fuera de esta fase. Esto resuelve, para el prototipo, los puntos 4, 5 y 8 de la sección 5 solo en lo relativo a cobros simulados; precios, beneficios y tarifa por minuto siguen pendientes. Detalle en `docs/analisis/FLUJO_TRABAJO.md` y `docs/analisis/CIERRE_FASE_4.md`.
 
+## 10. Implementación de agenda y soporte del primer prototipo
+
+Para la fase 5 se completó el modelo con los cambios mínimos indispensables:
+- La reserva guarda materia, horario, duración y cobertura.
+- La sesión se liga a su reserva y guarda una liga simulada.
+- Se agregó `REPORTE_CIERRE`.
+- `SOPORTE` guarda las marcas de tiempo necesarias para el SLA.
+
+Reglas de agenda y cobertura:
+- No se modela disponibilidad declarada del tutor: se evita el traslape con sus sesiones existentes.
+- Una suscripción vigente cubre la sesión sin límite, porque los beneficios por plan siguen sin definirse.
+- Sin suscripción, se retiene del monedero el precio por minuto configurado multiplicado por los minutos reservados.
+- Cancelaciones, ausencias, extensiones y videoconferencia real quedan fuera.
+
+Cierre y soporte:
+- El informe de cierre lo registra el tutor de la sesión (o ADMIN), no el asesor como dice literalmente RF-24, porque el tutor es quien imparte la sesión.
+- Los tickets los atiende el asesor académico, como indica el esquema.
+
+Esto resuelve, para el prototipo, el punto 6 de la sección 5 y parte de las ambigüedades 9 y 11 de la sección 6. Zona horaria, prioridad y escalamiento siguen pendientes. Detalle en `docs/analisis/FLUJO_TRABAJO.md` y `docs/analisis/CIERRE_FASE_5.md`.
+
 
 
 

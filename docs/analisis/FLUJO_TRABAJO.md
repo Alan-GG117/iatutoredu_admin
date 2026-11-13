@@ -306,6 +306,71 @@ Endpoints implementados (JWT obligatorio; `studentId` es `ESTUDIANTE.id_estudian
 | POST | `/api/v1/finance/subscriptions/{studentId}` | Comprar membresia con saldo (`{"membershipId": 1}`) |
 | GET | `/api/v1/finance/payments/{studentId}` | Historial de pagos (recargas y compras) |
 
+### Implementacion de Fase 5
+
+Decisiones confirmadas para el primer prototipo (13-nov-2026):
+
+- **Esquema minimo indispensable.** Se extendieron `RESERVA_HORA_TUTOR` (materia, inicio, duracion, modalidad y monto de cobro, fecha de creacion), `SESION` (`id_reserva`, `enlace`) y `SOPORTE` (descripcion, respuesta y fechas de creacion, asignacion, primera respuesta y cierre), y se creo `REPORTE_CIERRE`. Ambos `schema.sql` se mantienen identicos.
+- **Sin disponibilidad declarada del tutor.** No se creo `DISPONIBILIDAD_TUTOR`. El estudiante consulta los horarios ocupados del tutor y puede reservar cualquier horario futuro que no se traslape con otra sesion del tutor ni con una propia.
+- **Reglas de la cita:**
+  - Duracion minima de 15 minutos (Plan Maestro) y maxima configurable (`TUTORING_MAX_DURATION_MINUTES`, 240 por omision).
+  - El inicio debe ser futuro y en minutos exactos.
+  - Los horarios son intervalos semiabiertos: terminar justo cuando inicia otra sesion no es traslape.
+  - Las filas del tutor y del estudiante se bloquean, en ese orden (`SELECT ... FOR UPDATE`), para serializar reservas concurrentes con el mismo tutor o del mismo estudiante.
+- **Cobertura (RF-25/RF-26):**
+  - Con suscripcion vigente al momento de reservar, la sesion queda cubierta por la membresia, sin limite de sesiones (los beneficios por plan no estan definidos), y se registra `modalidad_cobro = MEMBRESIA` con monto 0.
+  - Sin suscripcion vigente, se retiene del monedero `TUTORING_PRICE_PER_MINUTE x minutos reservados` como `CARGO` (`WalletService.charge`), con `modalidad_cobro = MONEDERO`. Sin saldo suficiente responde 409 y no registra nada.
+  - `TUTORING_PRICE_PER_MINUTE` es obligatoria y no tiene valor por omision porque el Plan Maestro la deja pendiente.
+- **Liga simulada (RF-27):** `SESSION_LINK_BASE_URL` + UUID, generada al confirmar la reserva. No hay proveedor de videoconferencia.
+- **Cancelaciones, ausencias y extensiones excluidas.** La retencion es un `CARGO` definitivo.
+- **Informe de cierre (RF-24):**
+  - Solo lo registran el tutor de la sesion o ADMIN, una vez iniciada la sesion.
+  - Todos los campos son obligatorios: temas, obstaculos, actividades sugeridas, grado de comprension (texto) y si requiere continuidad.
+  - Registrarlo marca la sesion `FINALIZADA` y la reserva `COMPLETA`. Hay un solo informe por sesion y no se modifica.
+- **Soporte (RF-28/RF-29):**
+  - Estados `ABIERTO`, `EN_REVISION` y `CERRADO`; prioridades `BAJA`, `MEDIA` (por omision) y `ALTA`.
+  - El estudiante abre el ticket.
+  - ADMIN asigna cualquier asesor; un asesor solo puede asignarselo a si mismo.
+  - El asesor asignado o ADMIN responde (la primera respuesta fija su hora y pasa el ticket a `EN_REVISION`) y cierra; para cerrar se requiere una respuesta.
+  - El SLA se mide de la creacion al cierre (o hasta el momento de la consulta si sigue abierto) y se cumple si es menor a 24 horas.
+- **Alta de tutores:** ADMIN registra tutores (usuario con rol `TUTOR` y perfil `TUTOR`) con una contrasena inicial. El alta de asesores sigue fuera de alcance.
+- **Permisos:**
+
+| Operacion | ESTUDIANTE | TUTOR | ASESOR | ADMIN |
+|---|---|---|---|---|
+| Consultar tutores y horarios ocupados | Si | Si | Si | Si |
+| Reservar tutoria | Solo para si | No | No | No |
+| Consultar sesiones de un estudiante | Solo las propias | No | Si | Si |
+| Consultar una sesion y su informe | Las propias | Las que imparte | Si | Si |
+| Registrar informe de cierre | No | Solo sus sesiones | No | Si |
+| Abrir ticket | Si | No | No | No |
+| Consultar tickets | Solo los propios | No | Todos | Todos |
+| Asignar ticket | No | No | Solo a si mismo | A cualquier asesor |
+| Responder y cerrar ticket | No | No | Solo los asignados | Si |
+| Indicadores de SLA | No | No | Si | Si |
+| Registrar tutor | No | No | No | Si |
+
+Endpoints implementados (JWT obligatorio; fechas en ISO-8601 sin zona, hora local del servidor):
+
+| Metodo | Ruta | Descripcion |
+|---|---|---|
+| POST | `/api/v1/users/tutors` | Registrar tutor (ADMIN) |
+| GET | `/api/v1/tutoring/tutors` | Tutores disponibles para reservar |
+| GET | `/api/v1/tutoring/tutors/{tutorId}/agenda?from=&to=` | Horarios ocupados del tutor (por omision 30 dias; maximo 31) |
+| POST | `/api/v1/tutoring/bookings` | Reservar (`{"tutorId":1,"subjectId":2,"startAt":"2026-11-20T16:00","durationMinutes":45}`) |
+| GET | `/api/v1/tutoring/students/{studentId}/sessions` | Sesiones de un estudiante |
+| GET | `/api/v1/tutoring/tutor/sessions` | Sesiones del tutor autenticado |
+| GET | `/api/v1/tutoring/sessions/{sessionId}` | Detalle de sesion con liga, cobertura y monto |
+| POST / GET | `/api/v1/tutoring/sessions/{sessionId}/closure-report` | Registrar o consultar el informe de cierre |
+| POST | `/api/v1/support/tickets` | Abrir ticket (`{"description":"..."}`) |
+| GET | `/api/v1/support/tickets?status=` y `/{ticketId}` | Consultar tickets con tiempo transcurrido y cumplimiento de SLA |
+| PATCH | `/api/v1/support/tickets/{ticketId}/assignment` | Asignar asesor y, opcionalmente, prioridad |
+| PATCH | `/api/v1/support/tickets/{ticketId}/response` | Registrar respuesta |
+| PATCH | `/api/v1/support/tickets/{ticketId}/close` | Cerrar ticket |
+| GET | `/api/v1/support/sla?from=&to=` | Indicadores de SLA de tickets creados en el rango (por omision, ultimos 30 dias) |
+
+Variables nuevas: `TUTORING_PRICE_PER_MINUTE` (obligatoria), `TUTORING_MAX_DURATION_MINUTES` (opcional, 240) y `SESSION_LINK_BASE_URL` (opcional).
+
 ### Ajuste del orden de construccion
 
 1. Revisar/aprobar el modelo y sus discrepancias con los requerimientos antes de mapear entidades JPA.
