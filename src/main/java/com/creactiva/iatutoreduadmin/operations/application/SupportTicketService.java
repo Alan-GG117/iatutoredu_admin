@@ -57,6 +57,36 @@ public class SupportTicketService {
         return tickets.save(SupportTicket.open(studentId, description.trim(), now()));
     }
 
+    /**
+     * Ticket derivado por el agente IA (RF-28, evento TutorHumanoSolicitado): prioridad MEDIA, sin asignar.
+     * Caso de uso interno sin permisos de usuario; la integracion ya autentico al servicio.
+     */
+    @Transactional
+    public SupportTicket openFromAgent(Integer studentId, String description) {
+        requireStudent(studentId);
+        return tickets.save(SupportTicket.open(studentId, description, now()));
+    }
+
+    /**
+     * Alerta de riesgo de abandono (evento RiesgoAbandonoDetectado): ticket de prioridad ALTA asignado al
+     * asesor del expediente CRM si tiene uno; si no, queda sin asignar para que ADMIN lo reparta.
+     */
+    @Transactional
+    public SupportTicket openDropoutAlert(Integer studentId, String description) {
+        requireStudent(studentId);
+        LocalDateTime now = now();
+        SupportTicket ticket = SupportTicket.open(studentId, description, TicketPriority.ALTA, now);
+        return tickets.save(directory.findCrmAdvisorId(studentId)
+                .map(advisorId -> ticket.assign(advisorId, null, now))
+                .orElse(ticket));
+    }
+
+    private void requireStudent(Integer studentId) {
+        if (directory.findUserIdByStudentId(studentId).isEmpty()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "No se encontro el estudiante.");
+        }
+    }
+
     /** El estudiante ve sus tickets; ASESOR y ADMIN ven todos. */
     @Transactional(readOnly = true)
     public List<SupportTicket> list(CurrentUser user, TicketStatus status) {

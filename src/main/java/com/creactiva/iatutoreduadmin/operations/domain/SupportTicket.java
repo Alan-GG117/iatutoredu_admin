@@ -16,7 +16,12 @@ public record SupportTicket(Integer id, Integer studentId, Integer advisorId, Ti
     public static final Duration SLA_TARGET = Duration.ofHours(24);
 
     public static SupportTicket open(Integer studentId, String description, LocalDateTime now) {
-        return new SupportTicket(null, studentId, null, TicketStatus.ABIERTO, TicketPriority.MEDIA, description,
+        return open(studentId, description, TicketPriority.MEDIA, now);
+    }
+
+    public static SupportTicket open(Integer studentId, String description, TicketPriority priority,
+                                     LocalDateTime now) {
+        return new SupportTicket(null, studentId, null, TicketStatus.ABIERTO, priority, description,
                 null, now, null, null, null);
     }
 

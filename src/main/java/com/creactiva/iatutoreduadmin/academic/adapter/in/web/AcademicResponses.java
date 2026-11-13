@@ -22,9 +22,12 @@ public final class AcademicResponses {
         }
     }
 
-    public record PlanSubjectResponse(Integer subjectId, String name, PlanSubjectStatus status) {
+    /** {@code progressPercent} es el avance por materia reportado por el agente IA. */
+    public record PlanSubjectResponse(Integer subjectId, String name, PlanSubjectStatus status,
+                                      BigDecimal progressPercent) {
         static PlanSubjectResponse from(PlanSubject subject) {
-            return new PlanSubjectResponse(subject.subjectId(), subject.subjectName(), subject.status());
+            return new PlanSubjectResponse(subject.subjectId(), subject.subjectName(), subject.status(),
+                    subject.progressPercent());
         }
 
         static List<PlanSubjectResponse> from(List<PlanSubject> subjects) {

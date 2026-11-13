@@ -12,6 +12,9 @@ public interface OperationsDirectoryPort {
     Optional<Integer> findTutorIdByUserId(Integer userId);
     Optional<Integer> findAdvisorIdByUserId(Integer userId);
     boolean advisorExists(Integer advisorId);
+
+    /** Asesor asignado al expediente CRM del estudiante, si tiene uno. */
+    Optional<Integer> findCrmAdvisorId(Integer studentId);
     boolean tutorExists(Integer tutorId);
     boolean subjectExists(Integer subjectId);
     List<TutorSummary> findTutors();

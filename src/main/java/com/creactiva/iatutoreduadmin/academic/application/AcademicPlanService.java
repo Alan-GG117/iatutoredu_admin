@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +65,19 @@ public class AcademicPlanService {
             throw new ApiException(HttpStatus.NOT_FOUND, "La materia no forma parte del plan academico.");
         }
         return plans.save(plan.withSubjectStatus(subjectId, status));
+    }
+
+    /**
+     * Aplica el avance por materia reportado por el agente IA (fase 6). Caso de uso interno sin permisos de
+     * usuario: lo invoca la integracion, que ya autentico al servicio. Devuelve false si el estudiante no
+     * tiene plan o la materia no forma parte de el (el evento se ignora).
+     */
+    @Transactional
+    public boolean applyAgentProgress(Integer studentId, Integer subjectId, BigDecimal percent) {
+        return plans.findPlanByStudentId(studentId)
+                .filter(plan -> plan.includesSubject(subjectId))
+                .map(plan -> plans.save(plan.withSubjectProgress(subjectId, percent)))
+                .isPresent();
     }
 
     private AcademicPlan findPlan(Integer studentId) {

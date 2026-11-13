@@ -13,6 +13,7 @@ USE iatutoredu_db;
 -- Desactivar temporalmente revisión de llaves foráneas para evitar conflictos
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS EVENTO_PROCESADO;
 DROP TABLE IF EXISTS REPORTE_CIERRE;
 DROP TABLE IF EXISTS RESERVA_HORA_TUTOR;
 DROP TABLE IF EXISTS SESION;
@@ -159,6 +160,9 @@ CREATE TABLE DETALLE_PLAN (
     id_plan INT NOT NULL,
     id_materia INT NOT NULL,
     estado VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE',
+    -- Fase 6: avance por materia reportado por el agente IA (NivelProgresoActualizado)
+    porcentaje_avance DECIMAL(5, 2) NOT NULL DEFAULT 0.00,
+    CONSTRAINT chk_detalle_porcentaje CHECK (porcentaje_avance BETWEEN 0 AND 100),
     CONSTRAINT fk_detalle_plan
         FOREIGN KEY (id_plan) REFERENCES PLAN_ACADEMICO(id_plan)
         ON UPDATE CASCADE ON DELETE CASCADE,
@@ -343,4 +347,16 @@ CREATE TABLE REPORTE_CIERRE (
     CONSTRAINT fk_reporte_autor
         FOREIGN KEY (id_usuario_autor) REFERENCES USUARIO(id_usuario)
         ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+
+-- ========================================================
+-- 5. INTEGRACION CON EL AGENTE IA (Fase 6)
+-- ========================================================
+
+-- Eventos entrantes ya procesados, para descartar reenvios (idempotencia por eventId)
+CREATE TABLE EVENTO_PROCESADO (
+    id_evento VARCHAR(36) PRIMARY KEY,
+    tipo VARCHAR(60) NOT NULL,
+    resultado VARCHAR(20) NOT NULL,
+    fecha_recepcion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE = InnoDB;

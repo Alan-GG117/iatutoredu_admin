@@ -7,9 +7,11 @@ import com.creactiva.iatutoreduadmin.finance.domain.Membership;
 import com.creactiva.iatutoreduadmin.finance.domain.Payment;
 import com.creactiva.iatutoreduadmin.finance.domain.PaymentMethod;
 import com.creactiva.iatutoreduadmin.finance.domain.Subscription;
+import com.creactiva.iatutoreduadmin.finance.domain.SubscriptionActivated;
 import com.creactiva.iatutoreduadmin.shared.exception.ApiException;
 import com.creactiva.iatutoreduadmin.shared.security.CurrentUser;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,21 +32,30 @@ public class SubscriptionService {
     private final FinanceStudentPort students;
     private final WalletService wallet;
     private final FinanceAccessPolicy access;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     @Autowired
     public SubscriptionService(MembershipPort memberships, PaymentPort payments, FinanceStudentPort students,
-                               WalletService wallet, FinanceAccessPolicy access) {
-        this(memberships, payments, students, wallet, access, Clock.systemDefaultZone());
+                               WalletService wallet, FinanceAccessPolicy access, ApplicationEventPublisher events) {
+        this(memberships, payments, students, wallet, access, events, Clock.systemDefaultZone());
+    }
+
+    /** Para pruebas que no observan eventos. */
+    SubscriptionService(MembershipPort memberships, PaymentPort payments, FinanceStudentPort students,
+                        WalletService wallet, FinanceAccessPolicy access, Clock clock) {
+        this(memberships, payments, students, wallet, access, event -> { }, clock);
     }
 
     SubscriptionService(MembershipPort memberships, PaymentPort payments, FinanceStudentPort students,
-                        WalletService wallet, FinanceAccessPolicy access, Clock clock) {
+                        WalletService wallet, FinanceAccessPolicy access, ApplicationEventPublisher events,
+                        Clock clock) {
         this.memberships = memberships;
         this.payments = payments;
         this.students = students;
         this.wallet = wallet;
         this.access = access;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -64,7 +75,11 @@ public class SubscriptionService {
         wallet.charge(studentId, membership.price());
         Payment payment = payments.record(userId, membership.id(), membership.price(), PaymentMethod.MONEDERO,
                 LocalDateTime.now(clock));
-        return new SubscriptionStatus(studentId, Subscription.from(payment, membership), true);
+        Subscription subscription = Subscription.from(payment, membership);
+        // Los oyentes reaccionan despues del commit (fase 6: evento SuscripcionActivada hacia el agente IA).
+        events.publishEvent(new SubscriptionActivated(studentId, membership.id(), membership.name(),
+                subscription.startedAt(), subscription.expiresAt()));
+        return new SubscriptionStatus(studentId, subscription, true);
     }
 
     /** Suscripcion vigente del estudiante, para validar beneficios al agendar (fase 5). */

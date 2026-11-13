@@ -93,10 +93,13 @@ public class AcademicPersistenceAdapter
         plan.subjects().forEach(subject -> desired.put(subject.subjectId(), subject));
         entity.getDetails().removeIf(detail -> !desired.containsKey(detail.getSubject().getId()));
         for (PlanDetailEntity detail : entity.getDetails()) {
-            detail.setStatus(desired.remove(detail.getSubject().getId()).status().name());
+            PlanSubject subject = desired.remove(detail.getSubject().getId());
+            detail.setStatus(subject.status().name());
+            detail.setProgressPercent(subject.progressPercent());
         }
         desired.values().forEach(subject -> entity.getDetails().add(new PlanDetailEntity(entity,
-                subjects.getReferenceById(subject.subjectId()), subject.status().name())));
+                subjects.getReferenceById(subject.subjectId()), subject.status().name(),
+                subject.progressPercent())));
         return toPlan(plans.save(entity));
     }
 
@@ -171,7 +174,7 @@ public class AcademicPersistenceAdapter
     private AcademicPlan toPlan(AcademicPlanEntity entity) {
         List<PlanSubject> planSubjects = entity.getDetails().stream()
                 .map(detail -> new PlanSubject(detail.getSubject().getId(), detail.getSubject().getName(),
-                        PlanSubjectStatus.valueOf(detail.getStatus())))
+                        PlanSubjectStatus.valueOf(detail.getStatus()), detail.getProgressPercent()))
                 .toList();
         return new AcademicPlan(entity.getId(), entity.getStudentId(), entity.getObjective(), planSubjects);
     }

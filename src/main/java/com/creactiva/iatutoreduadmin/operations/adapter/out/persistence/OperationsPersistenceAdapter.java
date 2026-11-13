@@ -68,6 +68,12 @@ public class OperationsPersistenceAdapter implements OperationsDirectoryPort, Tu
     }
 
     @Override
+    public Optional<Integer> findCrmAdvisorId(Integer studentId) {
+        return scalar("SELECT id_asesor FROM CRM_EXPEDIENTE WHERE id_estudiante = :id AND id_asesor IS NOT NULL",
+                studentId);
+    }
+
+    @Override
     public boolean tutorExists(Integer tutorId) {
         return scalar("SELECT id_tutor FROM TUTOR WHERE id_tutor = :id", tutorId).isPresent();
     }

@@ -371,6 +371,57 @@ Endpoints implementados (JWT obligatorio; fechas en ISO-8601 sin zona, hora loca
 
 Variables nuevas: `TUTORING_PRICE_PER_MINUTE` (obligatoria), `TUTORING_MAX_DURATION_MINUTES` (opcional, 240) y `SESSION_LINK_BASE_URL` (opcional).
 
+### Implementacion de Fase 6
+
+Decisiones confirmadas para el primer prototipo (13-nov-2026):
+
+- **Solo puertos y contratos, sin broker.** No se agrego Spring AMQP ni RabbitMQ.
+  - Los eventos son records de Java en el modulo `integration`.
+  - La salida usa el puerto `IntegrationEventPublisher`, cuyo adaptador actual solo registra el JSON en el log.
+  - Un adaptador de RabbitMQ podra sustituirlo sin cambiar los casos de uso.
+- **Direccion de los eventos** (documento de diseno, seccion 4):
+  - El servicio administrativo publica `SuscripcionActivada`.
+  - El agente IA publica `NivelProgresoActualizado`, `TutorHumanoSolicitado` y `RiesgoAbandonoDetectado`.
+  - `PreguntaRespondida` queda fuera de esta fase.
+- **Entrada de eventos:** mientras no haya broker, el agente los envia a `POST /api/v1/internal/events` en un sobre `{eventId, type, occurredAt, payload}`. El contenido se valida segun el tipo.
+- **Garantia de entrega:**
+  - `SuscripcionActivada` se publica despues del commit de la compra. Una compra revertida no publica nada. Si la publicacion falla se registra el error y el evento se pierde (no hay outbox).
+  - Los eventos entrantes se registran por `eventId` en `EVENTO_PROCESADO`, en la misma transaccion que su efecto. Un reenvio responde `DUPLICADO` sin repetirlo.
+  - Un evento que falla (por ejemplo, un estudiante inexistente) no se registra, para que el agente pueda reintentar.
+- **Efectos de los eventos entrantes:**
+  - `NivelProgresoActualizado`:
+    - Guarda el porcentaje en la nueva columna `DETALLE_PLAN.porcentaje_avance` y deriva el estado de la materia (0 `PENDIENTE`, 100 `COMPLETADA`, intermedio `EN_CURSO`).
+    - El avance global de la fase 2 (basado en actividades) no cambia.
+    - Si el estudiante no tiene plan o la materia no esta en el, el resultado es `IGNORADO`.
+    - El plan academico ahora devuelve `progressPercent` por materia.
+  - `TutorHumanoSolicitado` (RF-28): abre un ticket de soporte de prioridad `MEDIA`, sin asignar. La descripcion lleva el motivo y el contexto de la conversacion, recortado para caber en 2000 caracteres.
+  - `RiesgoAbandonoDetectado`: abre un ticket de prioridad `ALTA`, asignado al asesor del expediente CRM si lo tiene; si no, queda sin asignar.
+- **Endpoints internos** (`/api/v1/internal/**`):
+  - Tienen una cadena de seguridad propia: solo aceptan la API key de servicio en la cabecera `X-API-Key` (variable `INTERNAL_API_KEY`, de al menos 32 bytes, comparada en tiempo constante).
+  - Un JWT de usuario no da acceso a estos endpoints, y la API key no da acceso al resto de la API.
+  - El perfil no expone el correo (minimizacion de datos).
+
+Contrato de eventos (contenido en snake_case):
+
+| Evento | Direccion | `payload` |
+|---|---|---|
+| `SuscripcionActivada` | Administrativo → Agente | `{"id_estudiante": 7, "tipo_membresia": "Oro", "fecha_vigencia": "2027-05-12T10:00:00"}` |
+| `NivelProgresoActualizado` | Agente → Administrativo | `{"id_estudiante": 7, "id_materia": 3, "nuevo_porcentaje": 45.5}` (0 a 100, dos decimales) |
+| `TutorHumanoSolicitado` | Agente → Administrativo | `{"id_estudiante": 7, "motivo": "...", "contexto_conversacion": "..."}` (contexto opcional) |
+| `RiesgoAbandonoDetectado` | Agente → Administrativo | `{"id_estudiante": 7, "dias_inactivo": 7}` (mayor que 0) |
+
+Ejemplo de sobre: `{"eventId": "6f1c...-uuid", "type": "NivelProgresoActualizado", "occurredAt": "2026-11-13T10:00:00", "payload": {...}}`.
+
+Endpoints implementados (API key de servicio obligatoria):
+
+| Metodo | Ruta | Descripcion |
+|---|---|---|
+| POST | `/api/v1/internal/events` | Recibir un evento del agente. Responde 200 con `{eventId, type, outcome}`, donde `outcome` es `PROCESADO`, `IGNORADO` o `DUPLICADO`. Responde 400 si el tipo o el contenido son invalidos y 404 si el estudiante no existe. |
+| GET | `/api/v1/internal/students/{studentId}/profile` | Nombre, programa academico y estatus del estudiante |
+| GET | `/api/v1/internal/students/{studentId}/subscription` | Si tiene suscripcion vigente, con membresia y fechas |
+
+Variable nueva: `INTERNAL_API_KEY` (obligatoria).
+
 ### Ajuste del orden de construccion
 
 1. Revisar/aprobar el modelo y sus discrepancias con los requerimientos antes de mapear entidades JPA.

@@ -154,6 +154,20 @@ Cierre y soporte:
 
 Esto resuelve, para el prototipo, el punto 6 de la sección 5 y parte de las ambigüedades 9 y 11 de la sección 6. Zona horaria, prioridad y escalamiento siguen pendientes. Detalle en `docs/analisis/FLUJO_TRABAJO.md` y `docs/analisis/CIERRE_FASE_5.md`.
 
+## 11. Implementación de la integración con el agente IA del primer prototipo
+
+Para la fase 6 se definieron los contratos de eventos y los puertos, pero sin integrar RabbitMQ.
+- El servicio administrativo publica `SuscripcionActivada` mediante un adaptador que solo lo registra en el log.
+- Los eventos que publica el agente entran por un endpoint interno protegido con una API key de servicio, que reemplaza temporalmente la cola.
+- La dirección de cada evento sigue la tabla de la sección 4 del documento de diseño.
+
+Efectos de los eventos entrantes:
+- El avance por materia que reporta el agente se guarda en `DETALLE_PLAN.porcentaje_avance` y determina el estado de la materia. Esto amplía la decisión de la fase 2 (estado por materia) sin cambiar el cálculo del avance global.
+- `TutorHumanoSolicitado` (RF-28) abre un ticket de soporte.
+- `RiesgoAbandonoDetectado` abre un ticket de prioridad alta asignado al asesor del expediente. Con esto, la alerta de RF-22 se cubre cuando la detección la hace el agente, sin rastrear accesos en este servicio, como se decidió en la fase 3.
+
+Los eventos entrantes son idempotentes por `eventId`. La publicación saliente ocurre después del commit, sin outbox. El contrato y los endpoints están en `docs/analisis/FLUJO_TRABAJO.md`, y los riesgos en `docs/analisis/CIERRE_FASE_6.md`.
+
 
 
 
