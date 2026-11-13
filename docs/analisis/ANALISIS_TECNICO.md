@@ -78,7 +78,7 @@ El modelo conceptual también requiere sesiones/citas, disponibilidad de tutor, 
 6. **Agenda y sesiones:** se habla de clases presenciales o remotas, videollamadas, tutores y asesores, pero no se modelan disponibilidad, zona horaria, conflictos, cancelaciones, ausencias, proveedor de videoconferencia ni generación de liga.
 7. **Roles:** los requisitos no funcionales listan estudiante, profesor y administrador; el diseño usa tutor/tutorado y asesor académico, y añade administrador en la API. La matriz de permisos no está definida.
 8. **Integración de pagos:** este primer prototipo omite Stripe, pese a que los documentos lo seleccionan como pasarela (y los requisitos mencionan también Conekta, Mercado Pago o PayPal). Las operaciones de pago, suscripciones y monedero aparecen en los requisitos, pero no se define si en el prototipo se excluyen, se simulan o se registran sin cobro real; esto debe acotarse antes de implementarlas.
-9. **CRM y estados:** secuencia de estado se enumera, pero no se definen transiciones permitidas, quién puede ejecutarlas, requisitos documentales ni diferencia entre estado de expediente y estatus académico de estudiante.
+9. **CRM y estados:** la documentación enumera estados, pero no define por completo transiciones, permisos ni documentos obligatorios. Para el primer prototipo se acordó separar el estado del expediente de `ESTUDIANTE.estatus`, usar los estados del Plan Maestro, mantener un asesor asignado opcional, auditar transiciones y verificar todos los documentos registrados antes de aprobar (al menos uno). La tabla no enumera tipos documentales obligatorios.
 10. **Seguimiento académico:** progreso aparece como porcentaje global en el diccionario, mientras la API y pantallas piden avance por materia/nivel/tema. No se especifica fórmula, granularidad ni evento que acredita una actividad.
 11. **Diagnóstico/evaluación:** diagnóstico al registrarse, plan generado y evaluación automática al cambiar de nivel están descritos, pero no se define cómo se determina el cambio de nivel, calificación, versión de prueba ni relación entre diagnóstico/evaluación/plan.
 12. **Historial y privacidad:** RF-17 permite buscar, retomar y eliminar conversaciones; monitoreo del diseño propone revisión de muestras por tutores. No hay política de retención, borrado efectivo, consentimiento ni tratamiento de datos para auditoría.
@@ -125,6 +125,14 @@ Se revisó `docs/Plan Maestro Integral de iaTutorEDU.pdf` para comprobar si resu
 ## 7. Conclusión para el inicio del desarrollo
 
 La comprensión más consistente es que este repositorio debe alojar el **backend administrativo Spring Boot**, dueño de usuarios/perfiles administrativos, membresías y pagos, trayectoria, CRM, citas y soporte; el agente IA es un servicio externo que intercambia datos y eventos. La arquitectura de referencia es hexagonal; la persistencia relacional administrativa será con **MySQL**, y la integración entre servicios propuesta usa REST/RabbitMQ. Para este primer prototipo se omiten **Stripe y Auth0**; el alcance concreto de pagos y el mecanismo de autenticación del prototipo requieren definición. También conviene confirmar alcance MVP, suscripciones, agenda y contratos de integración. Esta conclusión resume los documentos y las decisiones confirmadas por el usuario; no modifica las fuentes.
+
+## 8. Implementación CRM del primer prototipo
+
+La fase 3 guarda metadatos de documentos solamente; la recepción y el almacenamiento de archivos con Amazon S3 se posponen. La alerta automática de siete días sin ingreso se excluye completamente: no se agrega seguimiento de acceso y `HISTORIAL_CHAT.ultima_actualizacion` no se interpreta como último inicio de sesión. El detalle de estados, transiciones, permisos y endpoints implementados está en `docs/analisis/FLUJO_TRABAJO.md`.
+
+## 9. Implementación de finanzas del primer prototipo
+
+Para la fase 4 se decidió que las transacciones sean simuladas, sin pasarela de pago. La suscripción no tiene tabla propia: es la membresía comprada (`PAGO` con `id_membresia`) y vigente durante `MEMBRESIA.duracion_dias`. La membresía se paga con el saldo del monedero (`MONEDERO.saldo_actual`), y la retención de saldo se representa como un `CARGO`. Comprar otra membresía reemplaza la vigente sin prorrateo. La cancelación de pagos (RF-07) y los reembolsos quedan fuera de esta fase. Esto resuelve, para el prototipo, los puntos 4, 5 y 8 de la sección 5 solo en lo relativo a cobros simulados; precios, beneficios y tarifa por minuto siguen pendientes. Detalle en `docs/analisis/FLUJO_TRABAJO.md` y `docs/analisis/CIERRE_FASE_4.md`.
 
 
 

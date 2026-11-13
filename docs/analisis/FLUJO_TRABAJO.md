@@ -248,6 +248,64 @@ Endpoints (todos requieren JWT; `studentId` es `ESTUDIANTE.id_estudiante`):
 
 Pruebas: unitarias de dominio y servicios, mas pruebas de integracion HTTP sobre H2 en modo MySQL (`src/test/resources/application.properties`, solo para pruebas). En H2 el esquema se genera desde las entidades, por lo que la compatibilidad con `schema.sql` en MySQL (`ddl-auto=validate`) debe verificarse al arrancar contra la base real.
 
+### Implementacion de Fase 3
+
+Decisiones confirmadas para el primer prototipo:
+
+- El estado CRM del expediente es independiente de `ESTUDIANTE.estatus`; se conserva el estatus existente.
+- Se usan los estados `NUEVO`, `EN_REVISION`, `DOCUMENTACION_PENDIENTE`, `ENTREVISTA`, `APROBADO`, `ACTIVO`, `INACTIVO` y `EGRESADO`.
+- El expediente mantiene un asesor asignado opcional. ADMIN asigna asesor; el asesor asignado y ADMIN gestionan transiciones y verificaciones. El estudiante consulta su propio expediente y registra/consulta metadatos de documentos.
+- Se guardan metadatos (nombre y tipo), estado de revision, revisor, observacion y fechas. Los archivos no se reciben ni almacenan en esta entrega; Amazon S3 queda para entregas posteriores.
+- Para pasar a `APROBADO` debe existir al menos un documento y todos los documentos registrados deben estar `VERIFICADO`. No se configuran tipos documentales obligatorios porque la documentacion funcional no los enumera.
+- La alerta automatica de inactividad queda excluida completamente. No se registra ultimo acceso ni se reutiliza `HISTORIAL_CHAT.ultima_actualizacion` como sustituto, porque el esquema no contiene una fuente fiable de inicio de sesion.
+- Las transiciones iniciales implementadas son: `NUEVO` → `EN_REVISION`; `EN_REVISION` → `DOCUMENTACION_PENDIENTE`, `ENTREVISTA` o `APROBADO`; `DOCUMENTACION_PENDIENTE` → `EN_REVISION`; `ENTREVISTA` → `EN_REVISION` o `APROBADO`; `APROBADO` → `ACTIVO`; `ACTIVO` → `INACTIVO` o `EGRESADO`; `INACTIVO` → `ACTIVO` o `EGRESADO`; `EGRESADO` es terminal.
+- El DDL de arranque incluye `CRM_EXPEDIENTE`, `CRM_TRANSICION` y campos de revision en `DOCUMENTO`. Los dos scripts (`docs/database/schema.sql` y `src/main/resources/schema.sql`) se mantienen sincronizados. Como el DDL elimina las tablas antes de crearlas, no debe ejecutarse sobre bases con datos existentes; una base ya inicializada requiere una migracion no destructiva.
+
+Endpoints implementados (JWT obligatorio):
+
+| Metodo | Ruta | Descripcion |
+|---|---|---|
+| GET | `/api/v1/crm/students/{studentId}` | Consultar/crear expediente inicial; estudiante propietario, asesor asignado o ADMIN |
+| PATCH | `/api/v1/crm/students/{studentId}/status` | Cambiar estado con validacion de transicion y auditoria |
+| GET | `/api/v1/crm/students/{studentId}/transitions` | Consultar historial de estados |
+| PATCH | `/api/v1/crm/students/{studentId}/advisor` | Asignar asesor (ADMIN) |
+| GET / POST | `/api/v1/crm/students/{studentId}/documents` | Consultar y registrar metadatos |
+| PATCH | `/api/v1/crm/students/{studentId}/documents/{documentId}/verification` | Marcar documento `VERIFICADO` o `RECHAZADO` |
+
+### Implementacion de Fase 4
+
+Decisiones confirmadas para el primer prototipo (12-nov-2026):
+
+- **Sin cambios al esquema.** Se usan `MEMBRESIA`, `PAGO`, `MONEDERO` y `MOVIMIENTO_MONEDERO`.
+- **Transacciones simuladas.** No hay pasarela (Stripe queda fuera, igual que su webhook). Las recargas se registran como `PAGO` con `metodo_pago = TARJETA_SIMULADA` y siempre se aprueban. No se reciben ni almacenan datos de tarjeta.
+- **Suscripcion = membresia comprada.** No existe tabla `SUSCRIPCION`: la suscripcion vigente es el ultimo `PAGO` del usuario con `id_membresia`, valida desde `PAGO.fecha` hasta `fecha + MEMBRESIA.duracion_dias` (fin exclusivo).
+- **La membresia se paga con saldo del monedero.** La compra genera un `CARGO` por el precio y un `PAGO` con `metodo_pago = MONEDERO`; sin saldo suficiente responde 409 y no registra nada.
+- **Cambio de suscripcion (RF-08):** comprar otra membresia la reemplaza desde ese momento, sin prorrateo ni reembolso.
+- **Cancelacion de pago (RF-07):** excluida de esta fase; `PAGO` no tiene estado y no hay reglas de reembolso.
+- **Monedero:** se crea con saldo 0 al primer uso (consulta, recarga o compra). `saldo_actual` solo cambia junto con un `MOVIMIENTO_MONEDERO` (`ABONO`/`CARGO`) en la misma transaccion y con la fila bloqueada (`SELECT ... FOR UPDATE`). Montos mayores que 0, con dos decimales como maximo; el saldo no puede ser negativo ni superar 99,999,999.99 (`DECIMAL(10,2)`).
+- **Retencion de saldo:** se implementa como `CARGO` mediante `WalletService.charge`, caso de uso interno sin endpoint propio que la fase 5 usara al reservar. `SubscriptionService.activeSubscription` expone la suscripcion vigente para la misma fase.
+- **Catalogo:** ADMIN lo gestiona; no se cargan membresias ni precios iniciales porque el Plan Maestro los deja pendientes. Una membresia ya comprada no se puede eliminar ni cambiar de duracion (409), porque de ella depende la vigencia calculada; su nombre y precio si pueden cambiar.
+- **Permisos:**
+
+| Operacion | ESTUDIANTE | ASESOR | ADMIN |
+|---|---|---|---|
+| Consultar catalogo de membresias | Si | Si | Si |
+| Crear/editar/eliminar membresias | No | No | Si |
+| Consultar monedero, suscripcion y pagos | Solo los propios | Si | Si |
+| Recargar monedero y comprar membresia | Solo los propios | No | No |
+
+Endpoints implementados (JWT obligatorio; `studentId` es `ESTUDIANTE.id_estudiante`):
+
+| Metodo | Ruta | Descripcion |
+|---|---|---|
+| GET | `/api/v1/finance/memberships` y `/{id}` | Catalogo de membresias |
+| POST / PUT / DELETE | `/api/v1/finance/memberships[/{id}]` | Gestion del catalogo (ADMIN) |
+| GET | `/api/v1/finance/wallet/{studentId}` | Saldo y movimientos (mas reciente primero) |
+| POST | `/api/v1/finance/wallet/topup` | Recarga simulada del monedero del estudiante autenticado (`{"amount": 100.00}`) |
+| GET | `/api/v1/finance/subscriptions/{studentId}` | Ultima suscripcion y si esta vigente |
+| POST | `/api/v1/finance/subscriptions/{studentId}` | Comprar membresia con saldo (`{"membershipId": 1}`) |
+| GET | `/api/v1/finance/payments/{studentId}` | Historial de pagos (recargas y compras) |
+
 ### Ajuste del orden de construccion
 
 1. Revisar/aprobar el modelo y sus discrepancias con los requerimientos antes de mapear entidades JPA.

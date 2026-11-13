@@ -218,9 +218,48 @@ CREATE TABLE DOCUMENTO (
     id_estudiante INT NOT NULL,
     nombre VARCHAR(255) NOT NULL,
     tipo VARCHAR(50) NOT NULL,
+    estado_revision VARCHAR(20) NOT NULL DEFAULT 'PENDIENTE',
+    id_usuario_revisor INT NULL,
+    observacion_revision VARCHAR(500) NULL,
+    fecha_carga DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha_revision DATETIME NULL,
     CONSTRAINT fk_documento_estudiante
         FOREIGN KEY (id_estudiante) REFERENCES ESTUDIANTE(id_estudiante)
-        ON UPDATE CASCADE ON DELETE CASCADE
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_documento_revisor
+        FOREIGN KEY (id_usuario_revisor) REFERENCES USUARIO(id_usuario)
+        ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+
+CREATE TABLE CRM_EXPEDIENTE (
+    id_expediente INT AUTO_INCREMENT PRIMARY KEY,
+    id_estudiante INT NOT NULL UNIQUE,
+    id_asesor INT NULL,
+    estado VARCHAR(32) NOT NULL DEFAULT 'NUEVO',
+    fecha_creacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha_actualizacion DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_crm_expediente_estudiante
+        FOREIGN KEY (id_estudiante) REFERENCES ESTUDIANTE(id_estudiante)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_crm_expediente_asesor
+        FOREIGN KEY (id_asesor) REFERENCES ASESOR_ACADEMICO(id_asesor)
+        ON UPDATE CASCADE ON DELETE SET NULL
+) ENGINE = InnoDB;
+
+CREATE TABLE CRM_TRANSICION (
+    id_transicion INT AUTO_INCREMENT PRIMARY KEY,
+    id_expediente INT NOT NULL,
+    estado_anterior VARCHAR(32) NULL,
+    estado_nuevo VARCHAR(32) NOT NULL,
+    id_usuario_actor INT NULL,
+    observacion VARCHAR(500) NULL,
+    fecha DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_crm_transicion_expediente
+        FOREIGN KEY (id_expediente) REFERENCES CRM_EXPEDIENTE(id_expediente)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_crm_transicion_actor
+        FOREIGN KEY (id_usuario_actor) REFERENCES USUARIO(id_usuario)
+        ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE = InnoDB;
 
 CREATE TABLE HISTORIAL_CHAT (
