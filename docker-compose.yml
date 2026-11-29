@@ -1,0 +1,32 @@
+# MySQL 8.0 local, compatible con Amazon RDS for MySQL (UTC + utf8mb4).
+# Uso: cp .env.example .env  (completar valores)  &&  docker compose up -d
+# El esquema NO se crea aqui: lo aplica Flyway (V1__init_schema.sql) al arrancar la aplicacion.
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: iatutoredu-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-iatutoredu}
+      # MYSQL_USER no puede ser "root"; usar un usuario de aplicacion dedicado.
+      MYSQL_USER: ${DB_USERNAME:-iatutoredu}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Define MYSQL_ROOT_PASSWORD en .env}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+00:00
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  mysql_data:
