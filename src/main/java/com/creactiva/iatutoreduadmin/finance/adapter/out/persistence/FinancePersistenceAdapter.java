@@ -224,6 +224,6 @@ public class FinancePersistenceAdapter implements FinanceStudentPort, Membership
 
     private WalletMovement toMovement(WalletMovementEntity entity) {
         return new WalletMovement(entity.getId(), entity.getWalletId(), entity.getType(), entity.getAmount(),
-                entity.getCreatedAt());
+                entity.getCreatedAt(), entity.getPaymentId());
     }
 }

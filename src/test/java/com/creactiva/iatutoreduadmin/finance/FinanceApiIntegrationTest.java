@@ -130,8 +130,10 @@ class FinanceApiIntegrationTest {
     @Test
     void simulatedTopUpWasRetired() throws Exception {
         Student student = registerStudent();
+        // La ruta ya no existe; solo coincide con GET /wallet/{studentId}, por eso 405 (antes de corregir el
+        // manejador global respondia 500).
         mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":100}").with(student.auth()))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isMethodNotAllowed());
         mvc.perform(get("/api/v1/finance/wallet/" + student.studentId()).with(student.auth()))
                 .andExpect(jsonPath("$.balance").value(0))
                 .andExpect(jsonPath("$.movements.length()").value(0));

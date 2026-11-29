@@ -61,6 +61,38 @@ public final class FinanceResponses {
         }
     }
 
+    // --- Consultas del estudiante autenticado (/api/v1/finance/me/*) ---
+
+    /** Movimiento del monedero propio; {@code paymentId} solo en abonos originados por un PAGO. */
+    public record MyMovementResponse(Integer id, MovementType type, BigDecimal amount, LocalDateTime date,
+                                     Integer paymentId) {
+        static MyMovementResponse from(WalletMovement movement) {
+            return new MyMovementResponse(movement.id(), movement.type(), movement.amount(), movement.createdAt(),
+                    movement.paymentId());
+        }
+    }
+
+    /** Saldo y movimientos (del mas reciente al mas antiguo) del monedero propio. */
+    public record MyWalletResponse(BigDecimal balance, String currency, List<MyMovementResponse> movements) {
+        static MyWalletResponse from(WalletStatement statement) {
+            return new MyWalletResponse(statement.wallet().balance(), Payment.DEFAULT_CURRENCY,
+                    statement.movements().stream().map(MyMovementResponse::from).toList());
+        }
+    }
+
+    /** Membresia vigente; si no hay una activa todos los campos salvo {@code active} son {@code null}. */
+    public record MySubscriptionResponse(boolean active, Integer membershipId, String membershipName,
+                                         LocalDateTime expiresAt) {
+        static MySubscriptionResponse from(SubscriptionStatus status) {
+            Subscription subscription = status.subscription();
+            if (!status.active() || subscription == null) {
+                return new MySubscriptionResponse(false, null, null, null);
+            }
+            return new MySubscriptionResponse(true, subscription.membership().id(), subscription.membership().name(),
+                    subscription.expiresAt());
+        }
+    }
+
     /** El frontend redirige a {@code checkoutUrl}; {@code sessionId} vuelve en la success_url. */
     public record CheckoutResponse(String checkoutUrl, String sessionId) {
         static CheckoutResponse from(CheckoutSession session) {

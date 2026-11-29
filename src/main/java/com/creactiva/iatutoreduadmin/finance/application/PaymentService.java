@@ -24,4 +24,11 @@ public class PaymentService {
         Integer userId = access.requireReadAccess(user, studentId);
         return payments.findByUserId(userId);
     }
+
+    /** Pagos del estudiante autenticado, del mas reciente al mas antiguo. */
+    @Transactional(readOnly = true)
+    public List<Payment> myHistory(CurrentUser user) {
+        access.currentStudentId(user);
+        return payments.findByUserId(user.userId());
+    }
 }

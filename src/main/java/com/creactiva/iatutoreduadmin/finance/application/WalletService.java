@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Monedero digital. El saldo solo cambia junto con un MOVIMIENTO_MONEDERO dentro de la misma
@@ -42,6 +43,18 @@ public class WalletService {
     public WalletStatement wallet(CurrentUser user, Integer studentId) {
         access.requireReadAccess(user, studentId);
         return statement(wallets.ensureWallet(studentId));
+    }
+
+    /**
+     * Monedero del estudiante autenticado (resuelto por su token, nunca por parametro). Solo lectura: si aun no
+     * tiene monedero devuelve saldo 0 sin movimientos, sin crearlo.
+     */
+    @Transactional(readOnly = true)
+    public WalletStatement myWallet(CurrentUser user) {
+        Integer studentId = access.currentStudentId(user);
+        return wallets.findByStudentId(studentId)
+                .map(this::statement)
+                .orElseGet(() -> new WalletStatement(new Wallet(null, studentId, BigDecimal.ZERO), List.of()));
     }
 
     /**

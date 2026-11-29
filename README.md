@@ -10,16 +10,22 @@ Este servicio gestiona todo lo que no es conversación con el agente IA:
 - agenda de tutorías humanas y soporte;
 - contratos de integración con el agente IA.
 
-> **Estado:** primer prototipo. Las fases 0 a 6 del plan de construcción están implementadas y probadas con H2. Todavía no se ha validado contra MySQL real ni con JDK 21.
+> **Estado:** prototipo operativo.
+> - Fases funcionales 0 a 6 implementadas.
+> - Integraciones externas: esquema versionado con Flyway, autenticación delegada en Auth0 y cobros reales con Stripe Checkout en modo Test (`docs/reportes_integraciones/`).
+> - La suite de pruebas pasa en verde con JDK 21 sobre H2.
+> - Falta acreditar el arranque y las migraciones V1→V3 contra MySQL 8.0 real.
 
 ## Tecnologías
 
 | Componente | Versión / detalle |
 |---|---|
-| Java | 21 (objetivo de compilación) |
+| Java | JDK 21 |
 | Spring Boot | 4.1.2 (Web MVC, Data JPA, Security, OAuth2 Resource Server, Validation) |
-| Base de datos | MySQL 8.0.16+ (por las restricciones `CHECK`) |
-| Autenticación | JWT HS256 firmado por el propio servicio |
+| Base de datos | MySQL 8.0.16+ (por las restricciones `CHECK`), compatible con Amazon RDS |
+| Migraciones | Flyway (`src/main/resources/db/migration`) |
+| Autenticación | Auth0: JWT RS256 validados como OAuth2 Resource Server, y Management API para dar de alta al personal |
+| Pagos | Stripe Checkout + webhooks firmados (`com.stripe:stripe-java`) |
 | Build | Maven Wrapper (`mvnw`) |
 | Pruebas | JUnit 5, Mockito, MockMvc, H2 en modo MySQL |
 
@@ -34,100 +40,163 @@ Es un monolito modular con arquitectura **hexagonal (puertos y adaptadores)**. C
 │   └── port/out/           # interfaces que el módulo necesita del exterior
 └── adapter/
     ├── in/web/             # controladores REST, DTOs de entrada y salida
-    └── out/                # persistencia JPA y adaptadores hacia otros módulos
+    └── out/                # persistencia JPA, Auth0, Stripe y adaptadores hacia otros módulos
 ```
 
-Los módulos se comunican **solo mediante puertos de salida**: un adaptador llama al servicio de aplicación del otro módulo, nunca a sus repositorios.
+Los módulos se comunican **solo mediante puertos de salida**. Los SDK y APIs de terceros viven exclusivamente en `adapter/out`: Auth0 en `identity/adapter/out/auth0` y Stripe en `finance/adapter/out/stripe`.
 
 | Módulo | Responsabilidad |
 |---|---|
-| `identity` | Registro, login, emisión de JWT, perfiles, alta de tutores |
+| `identity` | Sincronización de usuarios de Auth0, perfiles y alta de tutores y asesores por ADMIN |
 | `academic` | Materias, plan académico, progreso, actividades y evaluaciones |
 | `crm` | Expediente del estudiante, estatus, transiciones, asesor asignado y documentos |
-| `finance` | Membresías, suscripciones, pagos y monedero |
+| `finance` | Membresías, suscripciones, pagos, monedero y cobros con Stripe |
 | `operations` | Agenda de tutorías, sesiones, reportes de cierre, tickets de soporte y SLA |
 | `integration` | Eventos con el agente IA y endpoints internos de servicio |
-| `shared` | Seguridad, manejo global de errores (`ProblemDetail`, RFC 7807) y utilidades |
+| `shared` | Seguridad (Auth0), manejo global de errores (`ProblemDetail`, RFC 7807) y utilidades |
 
 ## Requisitos
 
-- JDK 21 o superior.
-- MySQL 8.0.16 o superior.
+- **JDK 21.** Si tienes varias versiones, apunta `JAVA_HOME` a la 21 antes de usar `mvnw`.
+- **MySQL 8.0.16+**: con Docker Compose (incluido) o una instancia local o RDS.
+- Un tenant de **Auth0** y una cuenta de **Stripe** en modo Test (ver más abajo).
+- [Stripe CLI](https://docs.stripe.com/stripe-cli), para probar los webhooks en local.
 - No hace falta instalar Maven: se usa el wrapper incluido.
 
-## Puesta en marcha
+## Puesta en marcha local
 
-### 1. Crear la base de datos
-
-El esquema **no** se aplica automáticamente (`spring.sql.init.mode=never` y `ddl-auto=validate`). Hay que ejecutar el DDL revisado a mano:
+### 1. Variables de entorno (`.env`)
 
 ```bash
-mysql -u <usuario> -p < docs/database/schema.sql
+cp .env.example .env      # PowerShell: Copy-Item .env.example .env
 ```
 
-> ⚠️ El script hace `DROP TABLE` de todas las tablas antes de crearlas. No lo ejecutes sobre una base con datos que quieras conservar.
+Completa `.env`, que git ignora:
+- La aplicación lo lee de forma opcional (`spring.config.import`), y Docker Compose también lo usa.
+- Las variables reales del sistema operativo tienen prioridad.
+- Una variable presente pero **vacía** reemplaza el valor por defecto: borra la línea si no la usas.
 
-`docs/database/schema.sql` es la fuente de verdad; `src/main/resources/schema.sql` es una copia idéntica.
+| Bloque | Variables | Obligatoria |
+|---|---|---|
+| Base de datos | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (sin valor por defecto), `DB_NAME`, `DB_PORT`, `MYSQL_ROOT_PASSWORD` (solo Docker) | `DB_PASSWORD` sí |
+| Servidor | `SERVER_PORT` (8080) | No |
+| Integración interna | `INTERNAL_API_KEY` (≥ 32 bytes) | **Sí**: sin ella no arranca |
+| Negocio | `TUTORING_PRICE_PER_MINUTE` (decimal > 0), `TUTORING_MAX_DURATION_MINUTES`, `SESSION_LINK_BASE_URL` | `TUTORING_PRICE_PER_MINUTE` sí |
+| Auth0 Resource Server | `AUTH0_ISSUER_URI` (con `/` final), `AUTH0_AUDIENCE`, `AUTH0_CLAIMS_NAMESPACE`, `CORS_ALLOWED_ORIGINS` | Tienen valores por defecto del tenant de desarrollo |
+| Auth0 Management API | `AUTH0_MGMT_DOMAIN`, `AUTH0_MGMT_CLIENT_ID`, `AUTH0_MGMT_CLIENT_SECRET`, `AUTH0_MGMT_CONNECTION`, `AUTH0_PASSWORD_TICKET_TTL_SECONDS` | Sin credenciales, solo el alta de personal responde 503 |
+| Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_SUCCESS_URL`, `STRIPE_CANCEL_URL` | Sin ellas, solo el checkout o el webhook responde 503 |
 
-### 2. Configurar variables de entorno
+Nunca subas valores reales al repositorio.
 
-| Variable | Obligatoria | Default | Descripción |
-|---|---|---|---|
-| `DB_URL` | No | `jdbc:mysql://localhost:3306/iatutoredu_db` | URL JDBC de MySQL |
-| `DB_USERNAME` | No | `root` | Usuario de la base |
-| `DB_PASSWORD` | Recomendado | valor de desarrollo local | Contraseña de la base. Defínela siempre fuera de desarrollo local |
-| `JWT_SECRET` | **Sí** | — | Clave de firma JWT; secreto aleatorio de al menos 32 bytes |
-| `JWT_EXPIRATION_SECONDS` | No | `1800` | Vigencia del token |
-| `TUTORING_PRICE_PER_MINUTE` | **Sí** | — | Precio por minuto de la tutoría on-demand (decimal > 0, máximo 2 decimales) |
-| `TUTORING_MAX_DURATION_MINUTES` | No | `240` | Duración máxima de una reserva |
-| `SESSION_LINK_BASE_URL` | No | `https://aula.iatutoredu.invalid/sesion` | Base de la liga simulada de clase en línea |
-| `INTERNAL_API_KEY` | **Sí** | — | API key de servicio para `/api/v1/internal/**`; al menos 32 bytes |
-| `SERVER_PORT` | No | `8080` | Puerto HTTP |
+### 2. MySQL 8.0
 
-Si falta una variable obligatoria o no es válida, la aplicación no arranca. Nunca subas los valores reales al repositorio.
+**Con Docker Compose:**
 
-Ejemplo en PowerShell:
-
-```powershell
-$env:DB_PASSWORD = "..."
-$env:JWT_SECRET = "<secreto aleatorio de 32+ bytes>"
-$env:TUTORING_PRICE_PER_MINUTE = "2.50"
-$env:INTERNAL_API_KEY = "<otro secreto aleatorio de 32+ bytes>"
+```bash
+docker compose up -d      # mysql:8.0, UTC, utf8mb4; usa DB_NAME, DB_USERNAME, DB_PASSWORD y MYSQL_ROOT_PASSWORD de .env
 ```
 
-### 3. Ejecutar
+**Con una instancia propia:** crea una base vacía en `utf8mb4` y un usuario con permisos sobre ella, y ajusta `DB_URL`, `DB_USERNAME` y `DB_PASSWORD`.
+
+```sql
+CREATE DATABASE iatutoredu CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+### 3. Migraciones (automáticas)
+
+No hay que ejecutar ningún script a mano: al arrancar, **Flyway** aplica en orden las migraciones de `src/main/resources/db/migration`, y después Hibernate valida el esquema (`spring.jpa.hibernate.ddl-auto=validate`).
+
+| Migración | Contenido |
+|---|---|
+| `V1__init_schema.sql` | Esquema inicial (tablas en MAYÚSCULAS, sin instrucciones destructivas) |
+| `V2__auth0_identity.sql` | `USUARIO.auth0_sub` (único), contraseña local opcional, roles base |
+| `V3__stripe_payments.sql` | `PAGO` (`moneda`, `estado` con `CHECK`, `stripe_session_id`, `stripe_payment_intent_id`), `MOVIMIENTO_MONEDERO.id_pago` y `EVENTO_PROCESADO.id_evento` ampliado a `VARCHAR(255)` |
+
+Para cambiar el esquema, crea una nueva migración `V4__...sql`; nunca edites una ya aplicada. `docs/database/schema.sql` es solo el DDL de referencia del diseño original y no se ejecuta.
+
+### 4. Auth0
+
+Configuración en el panel de Auth0, una sola vez por tenant:
+
+1. **API:**
+   - Registra el backend como API. Su *Identifier* es `AUTH0_AUDIENCE`.
+   - Algoritmo de firma: RS256.
+2. **Roles:** crea `ESTUDIANTE`, `TUTOR`, `ASESOR_ACADEMICO` y `ADMIN`.
+3. **Action Post-Login:**
+   - Debe inyectar los roles en el access token bajo `<AUTH0_CLAIMS_NAMESPACE>roles` (por defecto `https://api.iatutoredu.com/roles`).
+   - Si el usuario no tiene roles, asigna `['ESTUDIANTE']`.
+4. **ADMIN:**
+   - Pre-créalo en Auth0 y asígnale el rol `ADMIN`. No hay endpoint de registro de administradores.
+   - Su primera llamada a `POST /api/v1/users/me/sync` lo vincula en MySQL.
+5. **App Machine-to-Machine:**
+   - Debe estar autorizada para la Management API con los scopes `create:users`, `read:roles`, `create:role_members` y `create:user_tickets`.
+   - Sus credenciales van en `AUTH0_MGMT_CLIENT_ID` y `AUTH0_MGMT_CLIENT_SECRET`.
+
+Flujo de usuarios:
+- **Estudiantes:** se registran con Universal Login. Luego el frontend llama a `POST /api/v1/users/me/sync`, que es idempotente: crea `USUARIO` + `ESTUDIANTE` e indica si es un registro nuevo.
+- **Tutores y asesores:** los da de alta un ADMIN con `POST /api/v1/users/tutors` y `/advisors`. El backend los crea en Auth0, les asigna el rol y genera el enlace para que definan su contraseña.
+
+### 5. Stripe
+
+1. Activa el **modo Test** y copia la llave secreta (`sk_test_...`) a `STRIPE_SECRET_KEY`.
+2. Define `STRIPE_SUCCESS_URL` y `STRIPE_CANCEL_URL`. La primera debe incluir `{CHECKOUT_SESSION_ID}`; por ejemplo, `http://localhost:4200/pagos/exito?session_id={CHECKOUT_SESSION_ID}`.
+3. Para recibir webhooks en local con Stripe CLI:
+
+   ```bash
+   stripe login
+   stripe listen --forward-to localhost:8080/api/v1/webhooks/stripe
+   ```
+
+   `stripe listen` imprime un secreto `whsec_...`: cópialo a `STRIPE_WEBHOOK_SECRET` y reinicia la aplicación.
+4. Prueba de punta a punta:
+   1. Con el token de un estudiante, llama a `POST /api/v1/payments/checkout/wallet` con `{"amount": 250.00}`.
+   2. Abre el `checkoutUrl` devuelto y paga con la tarjeta de prueba `4242 4242 4242 4242` (cualquier fecha futura y cualquier CVC).
+   3. Stripe CLI reenvía `checkout.session.completed`. El `PAGO` pasa a `COMPLETADO` y el monedero recibe el abono.
+   4. Reenviar el mismo evento (`stripe events resend evt_...`) responde `DUPLICADO` y no vuelve a abonar.
+
+   `stripe trigger checkout.session.completed` genera una sesión que no existe en `PAGO`, así que el backend la acepta pero la responde como `IGNORADO`. Sirve para comprobar la firma, no el abono.
+
+### 6. Ejecutar
 
 ```bash
 ./mvnw spring-boot:run        # Linux / macOS / Git Bash
 mvnw.cmd spring-boot:run      # Windows (cmd / PowerShell)
 ```
 
-Al arrancar, el servicio crea los roles base (`ESTUDIANTE`, `TUTOR`, `ASESOR`, `ADMIN`) si no existen.
-
-### 4. Primer administrador
-
-No hay endpoint para crear administradores ni asesores. Registra un usuario con `POST /api/v1/auth/register` y cámbiale el rol directamente en la base:
-
-```sql
-UPDATE USUARIO
-SET id_rol = (SELECT id_rol FROM ROL WHERE nombre = 'ADMIN')
-WHERE correo = '<correo>';
-```
-
-Un asesor necesita además su fila en `ASESOR_ACADEMICO`. El rol entra en el JWT al iniciar sesión, así que hay que volver a hacer login después del cambio.
-
 ## Seguridad
 
-El servicio tiene dos cadenas de seguridad independientes:
+Hay dos cadenas de seguridad independientes:
 
-- **API pública (`/api/v1/**`):**
-  - Usa un token Bearer JWT, que se obtiene en `/api/v1/auth/register` o `/api/v1/auth/login`; esas dos rutas son las únicas abiertas.
-  - Cada caso de uso valida el rol y la pertenencia del recurso. Por ejemplo, un estudiante solo ve sus propios datos, y un asesor solo los de los expedientes que tiene asignados.
-- **API interna (`/api/v1/internal/**`):**
-  - Exige la cabecera `X-API-Key` con el valor de `INTERNAL_API_KEY`; la comparación se hace en tiempo constante.
-  - Un JWT de usuario no da acceso a la API interna, y la API key no da acceso a la API pública.
+- **API de usuarios (`/api/v1/**`, `@Order(2)`):**
+  - Requiere un token Bearer de Auth0, sin estado.
+  - Se valida la firma RS256 contra el JWKS del tenant, el *issuer* exacto y el *audience*.
+  - Los roles salen del claim personalizado.
+  - El `sub` se traduce al `id_usuario` local. Un usuario aún no sincronizado recibe 403 hasta llamar a `/users/me/sync`.
+  - Cada caso de uso valida rol y pertenencia del recurso.
+  - **Única ruta pública:** `POST /api/v1/webhooks/stripe`. Su autenticidad la prueba la firma `Stripe-Signature`, que se verifica sobre el cuerpo crudo.
+- **API interna (`/api/v1/internal/**`, `@Order(1)`):**
+  - Cabecera `X-API-Key` con el valor de `INTERNAL_API_KEY`, comparada en tiempo constante.
+  - Un JWT de usuario no da acceso a esta API, y la API key no da acceso a la API de usuarios.
 
 Todos los errores se devuelven como `application/problem+json`.
+
+## Pagos y monedero
+
+- **Recargas de monedero:**
+  - Solo con Stripe Checkout. La antigua recarga simulada `POST /finance/wallet/topup` fue retirada.
+  - `POST /payments/checkout/wallet` crea la sesión y un `PAGO` `PENDIENTE`, sin tocar el saldo.
+  - Monto mínimo: 10.00 MXN.
+- **Membresías**, dos vías:
+  - Con saldo del monedero: `POST /finance/subscriptions/{studentId}`.
+  - Con tarjeta: `POST /payments/checkout/membership`. El precio se toma siempre de `MEMBRESIA`.
+- **Webhook** (`POST /webhooks/stripe`):
+  - Solo un evento con firma válida cambia el estado. Sin firma o con firma inválida, responde **400**.
+  - `checkout.session.completed` y `checkout.session.async_payment_succeeded` pasan el `PAGO` a `COMPLETADO`. En la misma transacción abonan el `MONEDERO` y registran el `MOVIMIENTO_MONEDERO` (`ABONO`, enlazado por `id_pago`), o activan la membresía.
+  - `checkout.session.expired` y `checkout.session.async_payment_failed` pasan el `PAGO` a `FALLIDO`.
+- **Idempotencia:**
+  - Por `EVENTO_PROCESADO`: un reenvío responde 200 `DUPLICADO` sin efectos.
+  - Por la transición atómica `PENDIENTE` → `COMPLETADO`, que se hace con `FOR UPDATE`.
+  - Por `MOVIMIENTO_MONEDERO.id_pago` único.
 
 ## Endpoints principales
 
@@ -135,60 +204,62 @@ Todos cuelgan de `/api/v1`.
 
 | Área | Rutas |
 |---|---|
-| Autenticación | `POST /auth/register`, `POST /auth/login`, `GET /users/{id}`, `POST /users/tutors` (ADMIN) |
+| Usuarios | `POST /users/me/sync`, `GET /users/{id}`, `POST /users/tutors` y `POST /users/advisors` (ADMIN) |
 | Materias | `GET/POST /academic/subjects`, `GET/PUT/DELETE /academic/subjects/{id}` |
 | Plan académico | `GET/POST/PUT /academic/plans/{studentId}`, `PATCH /academic/plans/{studentId}/subjects/{subjectId}` |
 | Trayectoria | `GET /academic/progress/{studentId}`; actividades y evaluaciones en `/academic/activities/...` y `/academic/evaluations/...` |
 | CRM | `/crm/students/{studentId}` (expediente, `status`, `transitions`, `advisor`, `documents`) |
 | Membresías | `GET/POST /finance/memberships`, `GET/PUT/DELETE /finance/memberships/{id}` |
-| Finanzas | `/finance/wallet/{studentId}`, `/finance/wallet/topup`, `/finance/subscriptions/{studentId}`, `/finance/payments/{studentId}` |
+| Finanzas | `GET /finance/wallet/{studentId}`, `GET/POST /finance/subscriptions/{studentId}`, `GET /finance/payments/{studentId}` |
+| Pagos con Stripe | `POST /payments/checkout/wallet` `{amount}`, `POST /payments/checkout/membership` `{membershipId}` → `{checkoutUrl, sessionId}`; `POST /webhooks/stripe` (público, firmado) |
 | Tutorías | `/tutoring/tutors`, `/tutoring/tutors/{tutorId}/agenda`, `/tutoring/bookings`, `/tutoring/sessions/...` (incluye `closure-report`) |
 | Soporte | `/support/tickets` (alta, asignación, respuesta, cierre), `/support/sla` |
 | Interna (agente IA) | `POST /internal/events`, `GET /internal/students/{id}/profile`, `GET /internal/students/{id}/subscription` |
 
-El detalle de permisos y reglas de cada endpoint está en `docs/analisis/FLUJO_TRABAJO.md`, en las secciones "Implementacion de Fase N".
+El detalle de permisos y reglas está en `docs/analisis/FLUJO_TRABAJO.md`. Los contratos de las integraciones están en `docs/reportes_integraciones/`.
 
 ## Integración con el agente IA
 
 | Evento | Dirección | Efecto |
 |---|---|---|
-| `SuscripcionActivada` | Saliente | Se emite después del commit de una compra de membresía |
+| `SuscripcionActivada` | Saliente | Se emite después del commit de una compra de membresía, con saldo o con Stripe |
 | `NivelProgresoActualizado` | Entrante | Actualiza el porcentaje de avance de la materia en el plan |
 | `TutorHumanoSolicitado` | Entrante | Abre un ticket de soporte de prioridad `MEDIA` |
 | `RiesgoAbandonoDetectado` | Entrante | Abre un ticket `ALTA` asignado al asesor del expediente CRM |
 
 - Los eventos entrantes llegan por `POST /api/v1/internal/events` en un sobre `{eventId, type, occurredAt, payload}`, con el payload en snake_case.
-- Son idempotentes por `eventId`: un reenvío responde `DUPLICADO` sin efecto.
-- **Todavía no hay broker de mensajería**: el evento saliente solo se escribe en el log. El contrato completo está en `FLUJO_TRABAJO.md`, sección "Implementacion de Fase 6".
+- Son idempotentes por `eventId`.
+- **Todavía no hay broker de mensajería**: el evento saliente solo se escribe en el log.
 
 ## Pruebas
 
 ```bash
-./mvnw test
+./mvnw clean test
 ```
 
-- Las pruebas usan H2 en modo MySQL y los valores de `src/test/resources/application.properties`, así que no necesitan MySQL ni variables de entorno.
-- El esquema de prueba se genera desde las entidades JPA, no desde `schema.sql`.
-- Al cierre de la fase 6, la suite tenía 110 pruebas (unitarias de dominio, de servicios con Mockito y de integración HTTP con MockMvc), todas en verde.
+- Usan H2 en modo MySQL y los valores de `src/test/resources/application.properties`. No necesitan MySQL, Auth0, Stripe ni variables de entorno.
+- Los JWT se simulan con `SecurityMockMvcRequestPostProcessors.jwt()`.
+- La Management API de Auth0 y la pasarela de Stripe se reemplazan con mocks de sus puertos.
+- La verificación de firma de Stripe sí se prueba con el SDK real: el payload se firma con HMAC dentro de la prueba, sin red.
+- En pruebas Flyway está desactivado y el esquema se genera desde las entidades JPA. Por eso la compatibilidad de las migraciones con MySQL se valida arrancando contra MySQL real (`ddl-auto=validate`).
 
 ## Documentación
 
 | Documento | Contenido |
 |---|---|
 | `docs/Requerimientos.pdf`, `docs/Entregable 3 - Diseño.pdf`, `docs/Plan Maestro Integral de iaTutorEDU.pdf`, `docs/IPSI.pdf` | Fuente de verdad funcional y de diseño |
+| `docs/FLUJO_AGENTES_AUTH0_STRIPE.md` | Plan y arquitectura de las integraciones (Flyway, Auth0, Stripe) |
+| `docs/reportes_integraciones/faseN.md` | Reporte de cada fase de integración |
 | `docs/analisis/ANALISIS_TECNICO.md` | Reglas de negocio, entidades, arquitectura y decisiones |
-| `docs/analisis/FLUJO_TRABAJO.md` | Plan de fases y detalle de lo implementado en cada una |
-| `docs/analisis/CIERRE_FASE_N.md` | Cierre de cada fase: trabajo, verificación, limitaciones y riesgos |
-| `docs/database/schema.sql` | DDL oficial de MySQL |
+| `docs/analisis/FLUJO_TRABAJO.md` y `CIERRE_FASE_N.md` | Plan y cierre de las fases funcionales 0 a 6 |
+| `docs/database/schema.sql` | DDL de referencia del diseño (el esquema vigente lo definen las migraciones) |
 | `AGENTS.md` | Reglas de trabajo para asistentes de código |
 
 ## Limitaciones conocidas
 
-Estas son las más relevantes; la lista completa está en los documentos `CIERRE_FASE_N.md`.
-
+- Falta validar el arranque y las migraciones V1→V3 contra MySQL 8.0 real, así como la concurrencia de webhooks duplicados sobre InnoDB.
 - Sin broker de mensajería ni outbox: el agente todavía no recibe `SuscripcionActivada`.
-- El pago es simulado y la liga de la clase en línea también.
-- No hay cancelación de reservas.
-- No hay endpoint para crear administradores ni asesores.
+- Sin reembolsos ni cancelaciones automáticas en Stripe. El estado `REEMBOLSADO` está reservado.
+- La liga de la clase en línea es simulada, y no hay cancelación de reservas.
 - Un parámetro de ruta no numérico responde 500 en lugar de 400.
 - Se guardan datos de estudiantes, posiblemente menores, incluido contexto de conversaciones en tickets, sin una política de retención definida todavía.

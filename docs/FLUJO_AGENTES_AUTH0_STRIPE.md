@@ -8,6 +8,15 @@
 
 **Contexto:** Transición de prototipo local a prototipo operativo (sin datos en producción).
 
+## Estado de implementación
+
+| Fase | Estado | Reporte |
+|---|---|---|
+| 0. Plataforma (MySQL 8, JDK 21, Flyway `V1`) | Implementada | `docs/reportes_integraciones/fase0.md` |
+| 1. Auth0 (Resource Server, `/users/me/sync`, alta de personal; `V2__auth0_identity.sql`) | Implementada | `docs/reportes_integraciones/fase1.md` |
+| 2. Stripe Checkout + webhooks idempotentes (`V3__stripe_payments.sql`) | Implementada | `docs/reportes_integraciones/fase2.md` |
+| 3. Verificación integral y preparación para AWS | Parcial: se hicieron la limpieza (recarga simulada y `src/main/resources/schema.sql` retirados) y el `README.md`; faltan la validación contra MySQL real, Testcontainers y actuator | — |
+
 ## 0. Reglas Globales para los Agentes (Guardrails)
 
 Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las siguientes reglas:
@@ -100,49 +109,110 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
 * [ ] `/api/v1/internal/**` sigue respondiendo correctamente con `X-API-Key` sin requerir JWT.
 * [ ] Toda la suite de pruebas pasa en verde.
 
-## Fase 2: Integración de Stripe (`finance` e `integration`)
+## Fase 2: Integración de Stripe (`finance`) — implementada con Stripe Checkout
 
-**Objetivo:** Reemplazar las recargas simuladas del monedero por cobros reales mediante Stripe (`PaymentIntent` + Webhooks), manteniendo intacto el resto del flujo de membresías y reservas.
+**Objetivo:** reemplazar las recargas simuladas del monedero por cobros reales mediante **Stripe Checkout** (página de pago alojada por Stripe) y webhooks firmados e idempotentes.
 
-> **Alcance acotado para prototipo operativo:** Stripe gestiona únicamente **recargas al monedero**. La compra de membresías y el cobro de tutorías continúan consumiendo el saldo del monedero como ya está implementado. Cancelaciones y reembolsos automáticos quedan fuera de esta fase.
+> **Decisión de arquitectura (reemplaza la versión inicial de este plan):**
+> - Se usa **Checkout Session** en lugar de `PaymentIntent` + `clientSecret`. Stripe captura la tarjeta en su página; el backend nunca ve datos de tarjeta y el frontend solo redirige a `checkoutUrl`.
+> - Stripe cobra **recargas del monedero** y también la **compra directa de membresías**.
+> - La compra de membresías con saldo del monedero y el cobro de tutorías siguen como estaban.
+> - La recarga simulada `POST /api/v1/finance/wallet/topup` (`TARJETA_SIMULADA`) fue **retirada**. El valor `TARJETA_SIMULADA` solo se conserva para leer pagos históricos.
+> - Cancelaciones y reembolsos automáticos quedan fuera de alcance.
 
-### Prerrequisito manual (Humano — antes de correr al agente)
+### Prerrequisito manual (Humano)
 
-* Activar cuenta Stripe en **Modo Test**.
-* Obtener `STRIPE_SECRET_KEY` (`sk_test_...`) y `STRIPE_WEBHOOK_SECRET` (`whsec_...`).
-* Instalar Stripe CLI en local para pruebas de webhook (`stripe listen --forward-to localhost:8080/api/v1/webhooks/stripe`).
+* Activar cuenta Stripe en **Modo Test** y obtener `STRIPE_SECRET_KEY` (`sk_test_...`).
+* Instalar Stripe CLI y ejecutar `stripe listen --forward-to localhost:8080/api/v1/webhooks/stripe`. El secreto `whsec_...` que imprime va en `STRIPE_WEBHOOK_SECRET`.
+* Definir `STRIPE_SUCCESS_URL` (con `{CHECKOUT_SESSION_ID}`, ej. `http://localhost:4200/pagos/exito?session_id={CHECKOUT_SESSION_ID}`) y `STRIPE_CANCEL_URL` (ej. `http://localhost:4200/pagos/cancelado`).
 
-### Tareas del agente
+### Implementación
 
 1. **Dependencia y configuración:**
-   * Agregar el SDK oficial `com.stripe:stripe-java` en `pom.xml`.
-   * Configurar `${STRIPE_SECRET_KEY}` y `${STRIPE_WEBHOOK_SECRET}` en `application.yml` y documentarlas en `.env.example`.
-2. **Migración de base de datos (`V3__stripe_finance.sql`):**
-   * Agregar `stripe_customer_id VARCHAR(128) UNIQUE NULL` en `ESTUDIANTE` (o `USUARIO`).
-   * En `PAGO`: agregar `stripe_payment_intent_id VARCHAR(128) UNIQUE NULL` y columna `estado` (`PENDIENTE`, `COMPLETADO`, `FALLIDO`, `REEMBOLSADO`) con su restricción `CHECK`.
-   * En `MOVIMIENTO_MONEDERO`: agregar columna opcional `pago_id` (FK a `PAGO`) para trazabilidad entre el abono y el pago de Stripe.
-3. **Flujo asíncrono de recarga en `finance` (`domain` y `application`):**
-   * Modificar el caso de uso de recarga al monedero para operar en dos pasos:
-     1. **Inicio de recarga:** Crea el `PaymentIntent` a través del puerto de salida, registra el `PAGO` en estado `PENDIENTE` y devuelve `{ paymentId, clientSecret, status }` al frontend. **No abona saldo en este paso.**
-     2. **Confirmación de recarga:** Caso de uso invocado exclusivamente por el webhook cuando el pago se confirma; cambia `PAGO` a `COMPLETADO`, bloquea la fila del `MONEDERO`, incrementa el saldo y registra el `MOVIMIENTO_MONEDERO` enlazado al `pago_id`.
-   * Manejar el caso de fallo actualizando `PAGO` a `FALLIDO` sin tocar el saldo.
-4. **Adaptador de salida Stripe (`finance/adapter/out`):**
-   * Implementar el puerto de pasarela de pagos usando `stripe-java`: crear/recuperar `Customer` en Stripe y crear el `PaymentIntent` en la moneda configurada, enviando `studentId` y `pagoId` en `metadata`.
-5. **Controlador de Webhooks (`finance/adapter/in/web`):**
-   * Exponer `POST /api/v1/webhooks/stripe` y permitir acceso público en Spring Security (sin JWT).
-   * Leer el cuerpo crudo (*raw body*) y validar estrictamente la firma usando `Webhook.constructEvent(payload, sigHeader, webhookSecret)`. Rechazar con `400 Bad Request` si la firma falla.
-   * Garantizar **idempotencia**: registrar el `event.getId()` de Stripe en `EVENTO_PROCESADO` (o validar transición de estado atómica) para que reintentos duplicados de Stripe nunca abonen saldo dos veces.
-   * Atender `payment_intent.succeeded` y `payment_intent.payment_failed`.
+   * `com.stripe:stripe-java` (34.2.0) en `pom.xml`.
+   * `application.properties` → `app.stripe.secret-key`, `app.stripe.webhook-secret`, `app.stripe.success-url` y `app.stripe.cancel-url`, leídas de `${STRIPE_SECRET_KEY:}`, `${STRIPE_WEBHOOK_SECRET:}`, `${STRIPE_SUCCESS_URL:}` y `${STRIPE_CANCEL_URL:}`, sin valores reales.
+   * Las cuatro variables están documentadas en `.env.example`.
+   * Sin ellas la aplicación arranca, pero el checkout o el webhook responden `503`.
+2. **Migración `V3__stripe_payments.sql`** (MySQL 8.0.16+, tablas en MAYÚSCULAS):
+   * `PAGO`:
+     * `moneda VARCHAR(10) NOT NULL DEFAULT 'MXN'`.
+     * `estado VARCHAR(32) NOT NULL DEFAULT 'PENDIENTE'`, con `CHECK (estado IN ('PENDIENTE','COMPLETADO','FALLIDO','REEMBOLSADO'))`.
+     * `stripe_session_id VARCHAR(255) UNIQUE` y `stripe_payment_intent_id VARCHAR(255) UNIQUE`.
+     * Los pagos previos quedan `COMPLETADO`.
+   * `MOVIMIENTO_MONEDERO`: `id_pago INT NULL UNIQUE`, con FK a `PAGO`, para trazar el abono hasta su pago.
+   * `EVENTO_PROCESADO.id_evento`: ampliado de `VARCHAR(36)` a `VARCHAR(255)` para los ids `evt_...` de Stripe.
+   * No se agregó `stripe_customer_id`: Checkout no lo necesita para cobros únicos.
+3. **Puerto y adaptador (hexagonal):**
+   * Puerto `finance/application/port/out/PaymentGatewayPort`:
+     * `createCheckoutSession(CheckoutCommand)` → `CheckoutSession(sessionId, checkoutUrl)`.
+     * `verifyWebhook(payload, signatureHeader)` → `GatewayEvent`.
+     * Solo usa tipos propios; dominio y casos de uso no dependen de `com.stripe.*`.
+   * Adaptador `finance/adapter/out/stripe/StripePaymentAdapter`:
+     * Crea la sesión con `StripeClient`: `mode=payment`, moneda `mxn`, monto en centavos y `client_reference_id = userId`.
+     * La metadata `userId`, `studentId`, `tipoPago` y `membershipId` viaja a la sesión y al PaymentIntent.
+     * Verifica la firma con `Webhook.constructEvent(payload, sigHeader, webhookSecret)`.
+4. **Flujo en dos pasos (`finance/application`):**
+   1. **Inicio** (`CheckoutService`):
+      * El monto lo calcula siempre el backend:
+        * recarga: monto validado, mínimo 10.00 MXN, sin rebasar el saldo máximo;
+        * membresía: `MEMBRESIA.precio`, ignorando cualquier precio del cliente.
+      * Se crea la sesión y se registra el `PAGO` `PENDIENTE` (`metodo_pago = STRIPE`) con su `stripe_session_id`.
+      * **No se abona saldo ni se activa la membresía.**
+   2. **Confirmación** (`PaymentConfirmationService`, una sola transacción, invocada solo por el webhook firmado):
+      * Comprueba que el evento no esté ya en `EVENTO_PROCESADO`.
+      * Bloquea el `PAGO` de la sesión (`FOR UPDATE`) y valida monto y moneda contra el evento.
+      * Pasa el `PAGO` de `PENDIENTE` a `COMPLETADO`.
+      * Según el tipo de pago:
+        * recarga: bloquea el `MONEDERO`, abona y registra `MOVIMIENTO_MONEDERO` (`ABONO`, con `id_pago`);
+        * membresía: activa la suscripción y publica `SubscriptionActivated` hacia el agente IA después del commit.
+      * Registra el `event.getId()` en `EVENTO_PROCESADO`.
+5. **Webhook (`finance/adapter/in/web/StripeWebhookController`):**
+   * `POST /api/v1/webhooks/stripe` es la **única** ruta con `permitAll()` en la cadena de usuarios (`@Order(2)`). La cadena `X-API-Key` (`@Order(1)`) no cambia.
+   * Lee el cuerpo crudo (`byte[]` → `String` UTF-8, sin deserializar) y exige `Stripe-Signature`. Si falta o es inválida, responde `400`.
+   * Eventos atendidos:
+
+     | Evento | Efecto |
+     |---|---|
+     | `checkout.session.completed` (con `payment_status=paid`) | Confirma el pago |
+     | `checkout.session.async_payment_succeeded` | Confirma el pago |
+     | `checkout.session.expired` | `PAGO` → `FALLIDO`, sin tocar el saldo |
+     | `checkout.session.async_payment_failed` | `PAGO` → `FALLIDO`, sin tocar el saldo |
+     | Cualquier otro tipo | `200 IGNORADO` |
+
+   * **Idempotencia** en tres barreras:
+     1. `EVENTO_PROCESADO` (un reenvío responde `200 DUPLICADO`).
+     2. Transición atómica `PENDIENTE`→`COMPLETADO` bajo bloqueo.
+     3. `MOVIMIENTO_MONEDERO.id_pago` único.
+   * Si dos entregas simultáneas chocan en la PK de `EVENTO_PROCESADO`, la segunda se revierte y responde `DUPLICADO`.
 6. **Pruebas:**
-   * Pruebas unitarias y de integración MockMvc mockeando el adaptador de Stripe.
-   * Pruebas específicas del webhook: firma inválida (`400`), pago exitoso (abona saldo y marca `COMPLETADO`), pago fallido (marca `FALLIDO` sin abono) y **webhook duplicado** (verifica que el saldo solo se suma una vez).
+   * `StripePaymentAdapterTest`: firma real con HMAC calculado en la prueba (válida, inválida, alterada, vencida y ausente) y parámetros de la sesión. Sin red.
+   * `StripePaymentsApiIntegrationTest`, con `PaymentGatewayPort` mockeado:
+     * `401` sin JWT y `403` para roles que no son estudiante;
+     * `400` sin firma o con firma inválida;
+     * `PAGO` `PENDIENTE` sin abono al iniciar;
+     * precio de membresía tomado del catálogo;
+     * `completed` duplicado que abona una sola vez;
+     * `expired` → `FALLIDO`;
+     * monto que no cuadra → no se aplica;
+     * membresía activada por webhook.
+
+### Contratos
+
+| Endpoint | Seguridad | Request | Respuesta |
+|---|---|---|---|
+| `POST /api/v1/payments/checkout/wallet` | JWT Auth0, rol `ESTUDIANTE` | `{ "amount": 250.00 }` | `201 { "checkoutUrl": "...", "sessionId": "cs_..." }` |
+| `POST /api/v1/payments/checkout/membership` | JWT Auth0, rol `ESTUDIANTE` | `{ "membershipId": 3 }` | `201 { "checkoutUrl": "...", "sessionId": "cs_..." }` |
+| `POST /api/v1/webhooks/stripe` | Público + `Stripe-Signature` | Evento de Stripe (cuerpo crudo) | `200 { "received": true, "outcome": "PROCESADO" \| "IGNORADO" \| "DUPLICADO" }`; `400` si la firma es inválida |
+
+`GET /api/v1/finance/payments/{studentId}` incluye `status` y `currency` en cada pago.
 
 ### Criterio de aceptación (DoD)
 
-* [ ] Migración `V3__stripe_finance.sql` aplicada y validada con Hibernate en MySQL 8.0.
-* [ ] El endpoint de recarga devuelve `clientSecret` y deja el pago en `PENDIENTE` sin alterar el saldo.
-* [ ] Al simular `payment_intent.succeeded` con Stripe CLI, el pago pasa a `COMPLETADO`, el saldo se incrementa y existe trazabilidad en `MOVIMIENTO_MONEDERO`.
-* [ ] Un reenvío del mismo evento de webhook no duplica el saldo ni genera error 500.
+* [ ] Migración `V3__stripe_payments.sql` aplicada y validada con Hibernate en MySQL 8.0 (pendiente: solo se validó sobre H2).
+* [x] Los endpoints de checkout devuelven `checkoutUrl`/`sessionId` y dejan el `PAGO` en `PENDIENTE` sin alterar el saldo.
+* [x] `checkout.session.completed` firmado pasa el pago a `COMPLETADO`, incrementa el saldo y deja trazabilidad en `MOVIMIENTO_MONEDERO.id_pago` (probado con el puerto mockeado; falta la prueba manual con Stripe CLI).
+* [x] Un reenvío del mismo evento no duplica el saldo ni genera error 500.
+* [x] La recarga simulada fue retirada.
 
 ## Fase 3: Verificación Integral y Preparación para AWS
 

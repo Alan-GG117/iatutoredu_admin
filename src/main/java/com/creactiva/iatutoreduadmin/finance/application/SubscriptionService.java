@@ -67,6 +67,15 @@ public class SubscriptionService {
         return new SubscriptionStatus(studentId, latest, active);
     }
 
+    /** Suscripcion del estudiante autenticado (resuelto por su token, nunca por parametro). */
+    @Transactional(readOnly = true)
+    public SubscriptionStatus mine(CurrentUser user) {
+        Integer studentId = access.currentStudentId(user);
+        Subscription latest = latestSubscription(user.userId()).orElse(null);
+        boolean active = latest != null && latest.isActiveAt(LocalDateTime.now(clock));
+        return new SubscriptionStatus(studentId, latest, active);
+    }
+
     @Transactional
     public SubscriptionStatus purchase(CurrentUser user, Integer studentId, Integer membershipId) {
         Integer userId = access.requireOwner(user, studentId);

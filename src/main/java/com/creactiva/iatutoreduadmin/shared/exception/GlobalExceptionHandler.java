@@ -7,6 +7,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -37,6 +38,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoResourceFoundException.class)
     ProblemDetail handleNotFound(NoResourceFoundException exception, HttpServletRequest request) {
         return problem(HttpStatus.NOT_FOUND, "No se encontró el recurso solicitado.", request);
+    }
+
+    /** Ruta existente con otro metodo HTTP (ej. POST sobre un recurso solo GET): 405, no un error interno. */
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    ProblemDetail handleMethodNotAllowed(HttpRequestMethodNotSupportedException exception,
+                                         HttpServletRequest request) {
+        return problem(HttpStatus.METHOD_NOT_ALLOWED, "Metodo HTTP no permitido para este recurso.", request);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
