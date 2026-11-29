@@ -22,7 +22,8 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "EVENTO_PROCESADO")
 public class ProcessedEventEntity implements Persistable<String> {
-    @Id @Column(name = "id_evento", length = 36)
+    /** UUID del agente IA o id {@code evt_...} de Stripe (finanzas); VARCHAR(255) desde V3. */
+    @Id @Column(name = "id_evento", length = 255)
     private String id;
     @Column(name = "tipo", nullable = false, length = 60, updatable = false)
     private String type;

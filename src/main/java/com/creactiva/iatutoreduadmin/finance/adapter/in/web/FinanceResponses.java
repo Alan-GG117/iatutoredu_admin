@@ -1,11 +1,14 @@
 package com.creactiva.iatutoreduadmin.finance.adapter.in.web;
 
 import com.creactiva.iatutoreduadmin.finance.application.SubscriptionStatus;
+import com.creactiva.iatutoreduadmin.finance.application.WebhookOutcome;
+import com.creactiva.iatutoreduadmin.finance.application.port.out.PaymentGatewayPort.CheckoutSession;
 import com.creactiva.iatutoreduadmin.finance.application.WalletStatement;
 import com.creactiva.iatutoreduadmin.finance.domain.Membership;
 import com.creactiva.iatutoreduadmin.finance.domain.MovementType;
 import com.creactiva.iatutoreduadmin.finance.domain.Payment;
 import com.creactiva.iatutoreduadmin.finance.domain.PaymentMethod;
+import com.creactiva.iatutoreduadmin.finance.domain.PaymentStatus;
 import com.creactiva.iatutoreduadmin.finance.domain.Subscription;
 import com.creactiva.iatutoreduadmin.finance.domain.WalletMovement;
 
@@ -51,10 +54,19 @@ public final class FinanceResponses {
     }
 
     public record PaymentResponse(Integer id, Integer membershipId, BigDecimal amount, PaymentMethod method,
-                                  LocalDateTime paidAt) {
+                                  LocalDateTime paidAt, PaymentStatus status, String currency) {
         static PaymentResponse from(Payment payment) {
             return new PaymentResponse(payment.id(), payment.membershipId(), payment.amount(), payment.method(),
-                    payment.paidAt());
+                    payment.paidAt(), payment.status(), payment.currency());
         }
     }
+
+    /** El frontend redirige a {@code checkoutUrl}; {@code sessionId} vuelve en la success_url. */
+    public record CheckoutResponse(String checkoutUrl, String sessionId) {
+        static CheckoutResponse from(CheckoutSession session) {
+            return new CheckoutResponse(session.checkoutUrl(), session.sessionId());
+        }
+    }
+
+    public record WebhookResponse(boolean received, WebhookOutcome outcome) { }
 }

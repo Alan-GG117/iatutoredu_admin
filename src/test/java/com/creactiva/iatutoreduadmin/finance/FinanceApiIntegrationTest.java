@@ -1,7 +1,9 @@
 package com.creactiva.iatutoreduadmin.finance;
 
 import com.jayway.jsonpath.JsonPath;
+import com.creactiva.iatutoreduadmin.finance.application.port.out.WalletPort;
 import com.creactiva.iatutoreduadmin.support.TestJwt;
+import com.creactiva.iatutoreduadmin.support.TestWallet;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,6 +12,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
@@ -33,9 +36,11 @@ class FinanceApiIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired WalletPort wallets;
+    @Autowired PlatformTransactionManager transactions;
 
     @Test
-    void studentTopsUpAndBuysMembershipWithWalletBalance() throws Exception {
+    void studentBuysMembershipWithWalletBalance() throws Exception {
         Student student = registerStudent();
         int membershipId = createMembership("Plata", "500.00", 30);
         String walletUrl = "/api/v1/finance/wallet/" + student.studentId();
@@ -53,8 +58,9 @@ class FinanceApiIntegrationTest {
         mvc.perform(json(post(subscriptionUrl), "{\"membershipId\":" + membershipId + "}").with(student.auth()))
                 .andExpect(status().isConflict());
 
-        mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":600.00}").with(student.auth()))
-                .andExpect(status().isCreated())
+        TestWallet.fund(wallets, transactions, student.studentId(), "600.00");
+        mvc.perform(get(walletUrl).with(student.auth()))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.balance").value(600.0))
                 .andExpect(jsonPath("$.movements[0].type").value("ABONO"));
 
@@ -69,10 +75,10 @@ class FinanceApiIntegrationTest {
                 .andExpect(jsonPath("$.movements[0].type").value("CARGO"));
         mvc.perform(get("/api/v1/finance/payments/" + student.studentId()).with(student.auth()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].method").value("MONEDERO"))
-                .andExpect(jsonPath("$[0].membershipId").value(membershipId))
-                .andExpect(jsonPath("$[1].method").value("TARJETA_SIMULADA"));
+                .andExpect(jsonPath("$[0].status").value("COMPLETADO"))
+                .andExpect(jsonPath("$[0].membershipId").value(membershipId));
 
         BigDecimal stored = jdbc.queryForObject("SELECT saldo_actual FROM MONEDERO WHERE id_estudiante = ?",
                 BigDecimal.class, student.studentId());
@@ -85,8 +91,7 @@ class FinanceApiIntegrationTest {
         int bronce = createMembership("Bronce", "100.00", 30);
         int oro = createMembership("Oro", "200.00", 180);
         String subscriptionUrl = "/api/v1/finance/subscriptions/" + student.studentId();
-        mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":300}").with(student.auth()))
-                .andExpect(status().isCreated());
+        TestWallet.fund(wallets, transactions, student.studentId(), "300.00");
 
         mvc.perform(json(post(subscriptionUrl), "{\"membershipId\":" + bronce + "}").with(student.auth()))
                 .andExpect(status().isCreated());
@@ -112,8 +117,6 @@ class FinanceApiIntegrationTest {
         mvc.perform(json(post("/api/v1/finance/subscriptions/" + owner.studentId()),
                         "{\"membershipId\":" + membershipId + "}").with(other.auth()))
                 .andExpect(status().isForbidden());
-        mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":10}").with(ADMIN))
-                .andExpect(status().isForbidden());
         mvc.perform(json(post("/api/v1/finance/memberships"),
                         "{\"name\":\"PLUS\",\"price\":10,\"durationDays\":30}").with(owner.auth()))
                 .andExpect(status().isForbidden());
@@ -123,18 +126,15 @@ class FinanceApiIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    /** Las recargas solo se hacen con Stripe Checkout (POST /api/v1/payments/checkout/wallet). */
     @Test
-    void invalidAmountsAreRejected() throws Exception {
+    void simulatedTopUpWasRetired() throws Exception {
         Student student = registerStudent();
-        for (String amount : new String[] {"0", "-5", "10.001", "100000000"}) {
-            mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":" + amount + "}")
-                            .with(student.auth()))
-                    .andExpect(status().isBadRequest());
-        }
-        Integer movements = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM MOVIMIENTO_MONEDERO m JOIN MONEDERO w ON w.id_monedero = m.id_monedero
-                WHERE w.id_estudiante = ?""", Integer.class, student.studentId());
-        assertThat(movements).isZero();
+        mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":100}").with(student.auth()))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/finance/wallet/" + student.studentId()).with(student.auth()))
+                .andExpect(jsonPath("$.balance").value(0))
+                .andExpect(jsonPath("$.movements.length()").value(0));
     }
 
     @Test
@@ -146,8 +146,7 @@ class FinanceApiIntegrationTest {
                 .andExpect(jsonPath("$.durationDays").value(45));
 
         Student student = registerStudent();
-        mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":90}").with(student.auth()))
-                .andExpect(status().isCreated());
+        TestWallet.fund(wallets, transactions, student.studentId(), "90.00");
         mvc.perform(json(post("/api/v1/finance/subscriptions/" + student.studentId()),
                         "{\"membershipId\":" + membershipId + "}").with(student.auth()))
                 .andExpect(status().isCreated());

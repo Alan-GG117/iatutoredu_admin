@@ -63,7 +63,7 @@ class FinanceServicesTest {
     @BeforeEach
     void setUp() {
         FinanceAccessPolicy access = new FinanceAccessPolicy(students);
-        walletService = new WalletService(wallets, payments, access, CLOCK);
+        walletService = new WalletService(wallets, access, CLOCK);
         subscriptionService = new SubscriptionService(memberships, payments, students, walletService, access, CLOCK);
         membershipService = new MembershipService(memberships, access);
         lenient().when(students.findUserIdByStudentId(STUDENT_ID)).thenReturn(Optional.of(STUDENT_USER_ID));
@@ -71,31 +71,6 @@ class FinanceServicesTest {
     }
 
     // --- Monedero ---
-
-    @Test
-    void topUpRecordsSimulatedPaymentAndCreditMovement() {
-        when(wallets.lockWallet(STUDENT_ID)).thenReturn(wallet("10.00"));
-
-        WalletStatement statement = walletService.topUp(student, new BigDecimal("40.00"));
-
-        assertThat(statement.wallet().balance()).isEqualByComparingTo("50.00");
-        verify(payments).record(STUDENT_USER_ID, null, new BigDecimal("40.00"), PaymentMethod.TARJETA_SIMULADA, NOW);
-        verify(wallets).applyMovement(wallet("50.00"), MovementType.ABONO, new BigDecimal("40.00"), NOW);
-    }
-
-    @Test
-    void onlyStudentsCanTopUp() {
-        assertStatus(() -> walletService.topUp(admin, new BigDecimal("10")), HttpStatus.FORBIDDEN);
-        verify(wallets, never()).lockWallet(any());
-    }
-
-    @Test
-    void topUpRejectsInvalidAmountsAndOverflow() {
-        assertStatus(() -> walletService.topUp(student, new BigDecimal("0")), HttpStatus.BAD_REQUEST);
-        when(wallets.lockWallet(STUDENT_ID)).thenReturn(new Wallet(1, STUDENT_ID, Wallet.MAX_BALANCE));
-        assertStatus(() -> walletService.topUp(student, new BigDecimal("1")), HttpStatus.CONFLICT);
-        verify(payments, never()).record(any(), any(), any(), any(), any());
-    }
 
     @Test
     void chargeWithInsufficientBalanceIsRejected() {

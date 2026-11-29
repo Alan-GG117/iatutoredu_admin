@@ -1,7 +1,6 @@
 package com.creactiva.iatutoreduadmin.finance.adapter.in.web;
 
 import com.creactiva.iatutoreduadmin.finance.adapter.in.web.FinanceRequests.SubscriptionRequest;
-import com.creactiva.iatutoreduadmin.finance.adapter.in.web.FinanceRequests.TopUpRequest;
 import com.creactiva.iatutoreduadmin.finance.adapter.in.web.FinanceResponses.PaymentResponse;
 import com.creactiva.iatutoreduadmin.finance.adapter.in.web.FinanceResponses.SubscriptionResponse;
 import com.creactiva.iatutoreduadmin.finance.adapter.in.web.FinanceResponses.WalletResponse;
@@ -39,13 +38,6 @@ public class FinanceController {
     @GetMapping("/wallet/{studentId}")
     public WalletResponse wallet(@PathVariable Integer studentId, Authentication authentication) {
         return WalletResponse.from(wallets.wallet(CurrentUser.from(authentication), studentId));
-    }
-
-    /** Recarga simulada del monedero del estudiante autenticado. */
-    @PostMapping("/wallet/topup")
-    @ResponseStatus(HttpStatus.CREATED)
-    public WalletResponse topUp(@Valid @RequestBody TopUpRequest request, Authentication authentication) {
-        return WalletResponse.from(wallets.topUp(CurrentUser.from(authentication), request.amount()));
     }
 
     @GetMapping("/subscriptions/{studentId}")

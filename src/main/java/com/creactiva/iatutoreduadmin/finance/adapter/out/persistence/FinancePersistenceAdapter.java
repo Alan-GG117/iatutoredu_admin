@@ -3,11 +3,13 @@ package com.creactiva.iatutoreduadmin.finance.adapter.out.persistence;
 import com.creactiva.iatutoreduadmin.finance.application.port.out.FinanceStudentPort;
 import com.creactiva.iatutoreduadmin.finance.application.port.out.MembershipPort;
 import com.creactiva.iatutoreduadmin.finance.application.port.out.PaymentPort;
+import com.creactiva.iatutoreduadmin.finance.application.port.out.ProcessedGatewayEventPort;
 import com.creactiva.iatutoreduadmin.finance.application.port.out.WalletPort;
 import com.creactiva.iatutoreduadmin.finance.domain.Membership;
 import com.creactiva.iatutoreduadmin.finance.domain.MovementType;
 import com.creactiva.iatutoreduadmin.finance.domain.Payment;
 import com.creactiva.iatutoreduadmin.finance.domain.PaymentMethod;
+import com.creactiva.iatutoreduadmin.finance.domain.PaymentStatus;
 import com.creactiva.iatutoreduadmin.finance.domain.Wallet;
 import com.creactiva.iatutoreduadmin.finance.domain.WalletMovement;
 import jakarta.persistence.EntityManager;
@@ -20,7 +22,8 @@ import java.util.List;
 import java.util.Optional;
 
 @Repository
-public class FinancePersistenceAdapter implements FinanceStudentPort, MembershipPort, PaymentPort, WalletPort {
+public class FinancePersistenceAdapter implements FinanceStudentPort, MembershipPort, PaymentPort, WalletPort,
+        ProcessedGatewayEventPort {
     private final EntityManager entityManager;
     private final MembershipJpaRepository memberships;
     private final PaymentJpaRepository payments;
@@ -95,8 +98,63 @@ public class FinancePersistenceAdapter implements FinanceStudentPort, Membership
 
     @Override
     public Optional<Payment> findLatestMembershipPayment(Integer userId) {
-        return payments.findFirstByUserIdAndMembershipIdIsNotNullOrderByPaidAtDescIdDesc(userId)
-                .map(this::toPayment);
+        return payments.findFirstByUserIdAndMembershipIdIsNotNullAndStatusOrderByPaidAtDescIdDesc(userId,
+                PaymentStatus.COMPLETADO).map(this::toPayment);
+    }
+
+    @Override
+    @Transactional
+    public Payment recordPending(Integer userId, Integer membershipId, BigDecimal amount, String currency,
+                                 PaymentMethod method, LocalDateTime createdAt, String gatewaySessionId) {
+        return toPayment(payments.saveAndFlush(PaymentEntity.pending(userId, membershipId, amount, currency, method,
+                createdAt, gatewaySessionId)));
+    }
+
+    @Override
+    @Transactional
+    public Optional<Payment> lockByGatewaySessionId(String gatewaySessionId) {
+        return payments.findForUpdateByStripeSessionId(gatewaySessionId).map(this::toPayment);
+    }
+
+    @Override
+    @Transactional
+    public Payment markCompleted(Integer paymentId, String gatewayPaymentId, LocalDateTime paidAt) {
+        PaymentEntity entity = payment(paymentId);
+        entity.complete(gatewayPaymentId, paidAt);
+        return toPayment(payments.saveAndFlush(entity));
+    }
+
+    @Override
+    @Transactional
+    public Payment markFailed(Integer paymentId) {
+        PaymentEntity entity = payment(paymentId);
+        entity.fail();
+        return toPayment(payments.saveAndFlush(entity));
+    }
+
+    private PaymentEntity payment(Integer paymentId) {
+        return payments.findById(paymentId)
+                .orElseThrow(() -> new IllegalStateException("Pago inexistente: " + paymentId));
+    }
+
+    // --- Eventos de la pasarela ya procesados (EVENTO_PROCESADO, compartida con integracion) ---
+
+    @Override
+    public boolean exists(String eventId) {
+        return !entityManager.createNativeQuery("SELECT 1 FROM EVENTO_PROCESADO WHERE id_evento = :id")
+                .setParameter("id", eventId).getResultList().isEmpty();
+    }
+
+    @Override
+    @Transactional
+    public void record(String eventId, String type, String outcome, LocalDateTime receivedAt) {
+        entityManager.createNativeQuery("INSERT INTO EVENTO_PROCESADO (id_evento, tipo, resultado, fecha_recepcion) "
+                        + "VALUES (:id, :type, :outcome, :receivedAt)")
+                .setParameter("id", eventId)
+                .setParameter("type", type)
+                .setParameter("outcome", outcome)
+                .setParameter("receivedAt", receivedAt)
+                .executeUpdate();
     }
 
     // --- Monedero ---
@@ -127,11 +185,18 @@ public class FinancePersistenceAdapter implements FinanceStudentPort, Membership
     @Override
     @Transactional
     public WalletMovement applyMovement(Wallet updated, MovementType type, BigDecimal amount, LocalDateTime at) {
+        return applyMovement(updated, type, amount, at, null);
+    }
+
+    @Override
+    @Transactional
+    public WalletMovement applyMovement(Wallet updated, MovementType type, BigDecimal amount, LocalDateTime at,
+                                        Integer paymentId) {
         WalletEntity entity = wallets.findById(updated.id())
                 .orElseThrow(() -> new IllegalStateException("Monedero inexistente: " + updated.id()));
         entity.setBalance(updated.balance());
         wallets.save(entity);
-        return toMovement(movements.save(new WalletMovementEntity(updated.id(), type, amount, at)));
+        return toMovement(movements.saveAndFlush(new WalletMovementEntity(updated.id(), type, amount, at, paymentId)));
     }
 
     @Override
@@ -150,7 +215,7 @@ public class FinancePersistenceAdapter implements FinanceStudentPort, Membership
 
     private Payment toPayment(PaymentEntity entity) {
         return new Payment(entity.getId(), entity.getUserId(), entity.getMembershipId(), entity.getAmount(),
-                entity.getMethod(), entity.getPaidAt());
+                entity.getMethod(), entity.getPaidAt(), entity.getStatus(), entity.getCurrency());
     }
 
     private Wallet toWallet(WalletEntity entity) {

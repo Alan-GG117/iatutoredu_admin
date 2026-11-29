@@ -27,17 +27,26 @@ public class WalletMovementEntity {
     private BigDecimal amount;
     @Column(name = "fecha", updatable = false)
     private LocalDateTime createdAt;
+    /** PAGO que origino el movimiento (abonos confirmados por Stripe); unico: un pago abona a lo mas una vez. */
+    @Column(name = "id_pago", unique = true, updatable = false)
+    private Integer paymentId;
 
     protected WalletMovementEntity() { }
     public WalletMovementEntity(Integer walletId, MovementType type, BigDecimal amount, LocalDateTime createdAt) {
+        this(walletId, type, amount, createdAt, null);
+    }
+    public WalletMovementEntity(Integer walletId, MovementType type, BigDecimal amount, LocalDateTime createdAt,
+                                Integer paymentId) {
         this.walletId = walletId;
         this.type = type;
         this.amount = amount;
         this.createdAt = createdAt;
+        this.paymentId = paymentId;
     }
     public Integer getId() { return id; }
     public Integer getWalletId() { return walletId; }
     public MovementType getType() { return type; }
     public BigDecimal getAmount() { return amount; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public Integer getPaymentId() { return paymentId; }
 }

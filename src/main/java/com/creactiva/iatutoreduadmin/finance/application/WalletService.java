@@ -1,9 +1,7 @@
 package com.creactiva.iatutoreduadmin.finance.application;
 
-import com.creactiva.iatutoreduadmin.finance.application.port.out.PaymentPort;
 import com.creactiva.iatutoreduadmin.finance.application.port.out.WalletPort;
 import com.creactiva.iatutoreduadmin.finance.domain.MovementType;
-import com.creactiva.iatutoreduadmin.finance.domain.PaymentMethod;
 import com.creactiva.iatutoreduadmin.finance.domain.Wallet;
 import com.creactiva.iatutoreduadmin.finance.domain.WalletMovement;
 import com.creactiva.iatutoreduadmin.shared.exception.ApiException;
@@ -19,24 +17,23 @@ import java.time.LocalDateTime;
 
 /**
  * Monedero digital. El saldo solo cambia junto con un MOVIMIENTO_MONEDERO dentro de la misma
- * transaccion y con la fila del monedero bloqueada. Las recargas son simuladas: se registran como
- * PAGO {@code TARJETA_SIMULADA} sin cobro real.
+ * transaccion y con la fila del monedero bloqueada. Los abonos solo provienen de cobros reales con Stripe
+ * Checkout confirmados por webhook ({@link PaymentConfirmationService}); aqui se consulta el saldo y se cargan
+ * los consumos.
  */
 @Service
 public class WalletService {
     private final WalletPort wallets;
-    private final PaymentPort payments;
     private final FinanceAccessPolicy access;
     private final Clock clock;
 
     @Autowired
-    public WalletService(WalletPort wallets, PaymentPort payments, FinanceAccessPolicy access) {
-        this(wallets, payments, access, Clock.systemDefaultZone());
+    public WalletService(WalletPort wallets, FinanceAccessPolicy access) {
+        this(wallets, access, Clock.systemDefaultZone());
     }
 
-    WalletService(WalletPort wallets, PaymentPort payments, FinanceAccessPolicy access, Clock clock) {
+    WalletService(WalletPort wallets, FinanceAccessPolicy access, Clock clock) {
         this.wallets = wallets;
-        this.payments = payments;
         this.access = access;
         this.clock = clock;
     }
@@ -45,21 +42,6 @@ public class WalletService {
     public WalletStatement wallet(CurrentUser user, Integer studentId) {
         access.requireReadAccess(user, studentId);
         return statement(wallets.ensureWallet(studentId));
-    }
-
-    @Transactional
-    public WalletStatement topUp(CurrentUser user, BigDecimal amount) {
-        Integer studentId = access.currentStudentId(user);
-        requireValidAmount(amount);
-        Wallet current = wallets.lockWallet(studentId);
-        if (!current.canCredit(amount)) {
-            throw new ApiException(HttpStatus.CONFLICT, "El abono excede el saldo maximo permitido del monedero.");
-        }
-        Wallet updated = current.credit(amount);
-        LocalDateTime now = LocalDateTime.now(clock);
-        payments.record(user.userId(), null, amount, PaymentMethod.TARJETA_SIMULADA, now);
-        wallets.applyMovement(updated, MovementType.ABONO, amount, now);
-        return statement(updated);
     }
 
     /**

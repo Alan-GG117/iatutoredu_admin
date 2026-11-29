@@ -6,7 +6,9 @@ import com.creactiva.iatutoreduadmin.integration.domain.IntegrationEventType;
 import com.creactiva.iatutoreduadmin.integration.domain.IntegrationEvents.Envelope;
 import com.creactiva.iatutoreduadmin.integration.domain.IntegrationEvents.SuscripcionActivadaEvent;
 import com.jayway.jsonpath.JsonPath;
+import com.creactiva.iatutoreduadmin.finance.application.port.out.WalletPort;
 import com.creactiva.iatutoreduadmin.support.TestJwt;
+import com.creactiva.iatutoreduadmin.support.TestWallet;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +19,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.json.JsonMapper;
@@ -46,6 +49,8 @@ class IntegrationApiIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired WalletPort wallets;
+    @Autowired PlatformTransactionManager transactions;
     @Autowired JsonMapper mapper;
     @MockitoSpyBean IntegrationEventPublisher publisher;
 
@@ -94,8 +99,7 @@ class IntegrationApiIntegrationTest {
                 .andExpect(status().isConflict());
         verify(publisher, never()).publish(any());
 
-        mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":100}").with(student.auth()))
-                .andExpect(status().isCreated());
+        TestWallet.fund(wallets, transactions, student.studentId(), "100.00");
         mvc.perform(json(post("/api/v1/finance/subscriptions/" + student.studentId()),
                         "{\"membershipId\":" + membershipId + "}").with(student.auth()))
                 .andExpect(status().isCreated());

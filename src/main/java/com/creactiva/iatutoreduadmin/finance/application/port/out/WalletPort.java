@@ -24,5 +24,12 @@ public interface WalletPort {
     /** Persiste el nuevo saldo y registra el movimiento que lo justifica. */
     WalletMovement applyMovement(Wallet updated, MovementType type, BigDecimal amount, LocalDateTime at);
 
+    /**
+     * Igual que {@link #applyMovement(Wallet, MovementType, BigDecimal, LocalDateTime)}, enlazando el movimiento
+     * al PAGO que lo origina (MOVIMIENTO_MONEDERO.id_pago, unico: un pago abona a lo mas una vez).
+     */
+    WalletMovement applyMovement(Wallet updated, MovementType type, BigDecimal amount, LocalDateTime at,
+                                 Integer paymentId);
+
     List<WalletMovement> findMovements(Integer walletId);
 }

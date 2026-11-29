@@ -1,7 +1,9 @@
 package com.creactiva.iatutoreduadmin.operations;
 
 import com.jayway.jsonpath.JsonPath;
+import com.creactiva.iatutoreduadmin.finance.application.port.out.WalletPort;
 import com.creactiva.iatutoreduadmin.support.TestJwt;
+import com.creactiva.iatutoreduadmin.support.TestWallet;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,6 +12,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
@@ -35,6 +38,8 @@ class OperationsApiIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired WalletPort wallets;
+    @Autowired PlatformTransactionManager transactions;
 
     @Test
     void studentBooksOnDemandAndTutorClosesSessionWithReport() throws Exception {
@@ -318,9 +323,8 @@ class OperationsApiIntegrationTest {
         return new Student(((Number) row.get("STUDENT_ID")).intValue(), ((Number) row.get("USER_ID")).intValue());
     }
 
-    private void topUp(Student student, String amount) throws Exception {
-        mvc.perform(json(post("/api/v1/finance/wallet/topup"), "{\"amount\":" + amount + "}").with(student.auth()))
-                .andExpect(status().isCreated());
+    private void topUp(Student student, String amount) {
+        TestWallet.fund(wallets, transactions, student.studentId(), amount);
     }
 
     private BigDecimal balance(Student student) {

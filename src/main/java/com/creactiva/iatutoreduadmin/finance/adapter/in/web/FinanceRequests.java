@@ -20,9 +20,12 @@ public final class FinanceRequests {
             @NotNull @DecimalMin("0.01") @DecimalMax(MAX_AMOUNT) @Digits(integer = 8, fraction = 2) BigDecimal price,
             @NotNull @Positive Integer durationDays) { }
 
-    /** Recarga simulada: no se reciben datos de tarjeta. */
-    public record TopUpRequest(
+    public record SubscriptionRequest(@NotNull Integer membershipId) { }
+
+    /** Recarga con Stripe: solo el monto a abonar; el backend lo valida (minimo 10.00 MXN, maximo del monedero). */
+    public record WalletCheckoutRequest(
             @NotNull @DecimalMin("0.01") @DecimalMax(MAX_AMOUNT) @Digits(integer = 8, fraction = 2) BigDecimal amount) { }
 
-    public record SubscriptionRequest(@NotNull Integer membershipId) { }
+    /** Compra de membresia con Stripe: el precio se toma de MEMBRESIA, nunca del cliente. */
+    public record MembershipCheckoutRequest(@NotNull Integer membershipId) { }
 }

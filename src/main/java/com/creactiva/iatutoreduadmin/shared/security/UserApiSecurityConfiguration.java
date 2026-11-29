@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -24,10 +25,13 @@ import java.util.List;
 /**
  * Cadena de seguridad de usuarios (Auth0, OAuth2 Resource Server, sin estado). Se evalua despues de la
  * cadena interna {@code /api/v1/internal/**} ({@code @Order(1)}, X-API-Key), que queda intacta y separada.
+ * Unica excepcion publica: {@code POST} {@value #STRIPE_WEBHOOK_PATH}, que Stripe invoca sin JWT y cuya
+ * autenticidad se verifica con la firma {@code Stripe-Signature} en el propio endpoint.
  */
 @Configuration
 @EnableMethodSecurity
 public class UserApiSecurityConfiguration {
+    public static final String STRIPE_WEBHOOK_PATH = "/api/v1/webhooks/stripe";
     private final String issuer;
     private final String audience;
     private final String claimsNamespace;
@@ -82,7 +86,9 @@ public class UserApiSecurityConfiguration {
                 .cors(Customizer.withDefaults())
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(HttpMethod.POST, STRIPE_WEBHOOK_PATH).permitAll()
+                        .anyRequest().authenticated())
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .jwt(jwt -> jwt.decoder(jwtDecoder).jwtAuthenticationConverter(jwtAuthenticationConverter)))
                 .addFilterAfter(new AuthenticatedUserFilter(userLookup), BearerTokenAuthenticationFilter.class)
