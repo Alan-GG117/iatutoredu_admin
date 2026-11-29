@@ -1,13 +1,14 @@
 package com.creactiva.iatutoreduadmin.academic;
 
 import com.jayway.jsonpath.JsonPath;
+import com.creactiva.iatutoreduadmin.support.TestJwt;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -15,7 +16,6 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import java.util.Map;
 import java.util.UUID;
 
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -26,9 +26,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(TestJwt.LookupConfiguration.class)
 class AcademicApiIntegrationTest {
     private static final RequestPostProcessor ADMIN = staff(9001, "ADMIN");
-    private static final RequestPostProcessor ADVISOR = staff(9002, "ASESOR");
+    private static final RequestPostProcessor ADVISOR = staff(9002, "ASESOR_ACADEMICO");
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -122,10 +123,7 @@ class AcademicApiIntegrationTest {
 
     private RegisteredStudent registerStudent() throws Exception {
         String email = "alumno-" + UUID.randomUUID() + "@example.com";
-        mvc.perform(json(post("/api/v1/auth/register"), """
-                        {"name":"Alumno Prueba","email":"%s","password":"contrasena-segura-123","academicProgram":"Bachillerato"}
-                        """.formatted(email)))
-                .andExpect(status().isCreated());
+        TestJwt.syncStudent(mvc, email);
         Map<String, Object> row = jdbc.queryForMap("""
                 SELECT e.id_estudiante AS student_id, u.id_usuario AS user_id
                 FROM ESTUDIANTE e JOIN USUARIO u ON u.id_usuario = e.id_usuario
@@ -153,8 +151,7 @@ class AcademicApiIntegrationTest {
     }
 
     private static RequestPostProcessor staff(int userId, String role) {
-        return jwt().jwt(token -> token.subject(String.valueOf(userId)))
-                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
+        return TestJwt.user(userId, role);
     }
 
     private record RegisteredStudent(int studentId, int userId) {

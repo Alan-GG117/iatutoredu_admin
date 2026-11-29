@@ -6,14 +6,15 @@ import com.creactiva.iatutoreduadmin.integration.domain.IntegrationEventType;
 import com.creactiva.iatutoreduadmin.integration.domain.IntegrationEvents.Envelope;
 import com.creactiva.iatutoreduadmin.integration.domain.IntegrationEvents.SuscripcionActivadaEvent;
 import com.jayway.jsonpath.JsonPath;
+import com.creactiva.iatutoreduadmin.support.TestJwt;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -29,7 +30,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -38,10 +38,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(TestJwt.LookupConfiguration.class)
 class IntegrationApiIntegrationTest {
     private static final String API_KEY = "test-only-internal-api-key-not-for-production";
     private static final RequestPostProcessor ADMIN = staff(1, "ADMIN");
-    private static final RequestPostProcessor ADVISOR = staff(2, "ASESOR");
+    private static final RequestPostProcessor ADVISOR = staff(2, "ASESOR_ACADEMICO");
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -56,9 +57,12 @@ class IntegrationApiIntegrationTest {
         mvc.perform(get(url)).andExpect(status().isUnauthorized());
         mvc.perform(get(url).header("X-API-Key", "clave-incorrecta-clave-incorrecta-123"))
                 .andExpect(status().isUnauthorized());
-        // Un JWT valido de usuario no da acceso a los endpoints internos.
-        mvc.perform(get(url).header("Authorization", "Bearer " + student.token()))
+        // La cadena interna ignora los Bearer tokens de usuario (no es un Resource Server): sigue sin autenticar.
+        mvc.perform(get(url).header("Authorization", "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.firma"))
                 .andExpect(status().isUnauthorized());
+        // Aun con un usuario autenticado en el contexto, sin el rol de servicio no hay acceso.
+        mvc.perform(get(url).with(student.auth()))
+                .andExpect(status().isForbidden());
         mvc.perform(get(url).header("X-API-Key", API_KEY))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.studentId").value(student.studentId()))
@@ -248,7 +252,7 @@ class IntegrationApiIntegrationTest {
 
     private Advisor createAdvisor() {
         String email = "asesor-int-" + UUID.randomUUID() + "@example.com";
-        Integer roleId = jdbc.queryForObject("SELECT id_rol FROM ROL WHERE nombre = 'ASESOR'", Integer.class);
+        Integer roleId = jdbc.queryForObject("SELECT id_rol FROM ROL WHERE nombre = 'ASESOR_ACADEMICO'", Integer.class);
         jdbc.update("INSERT INTO USUARIO (id_rol, nombre, correo, contrasena_hash, fecha_registro) " +
                 "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)", roleId, "Asesor Integracion", email, "hash-solo-prueba");
         Integer userId = jdbc.queryForObject("SELECT id_usuario FROM USUARIO WHERE correo = ?", Integer.class, email);
@@ -260,15 +264,15 @@ class IntegrationApiIntegrationTest {
 
     private Student registerStudent() throws Exception {
         String email = "integracion-" + UUID.randomUUID() + "@example.com";
-        String response = mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
-                        {"name":"Alumno Integracion","email":"%s","password":"contrasena-segura-123","academicProgram":"Bachillerato"}
-                        """.formatted(email))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        int userId = TestJwt.syncStudent(mvc, email);
+        // Auth0 no aporta el programa academico; se fija el perfil que verifican las pruebas del API interno.
+        jdbc.update("UPDATE USUARIO SET nombre = ? WHERE id_usuario = ?", "Alumno Integracion", userId);
+        jdbc.update("UPDATE ESTUDIANTE SET programa_academico = ? WHERE id_usuario = ?", "Bachillerato", userId);
         Map<String, Object> row = jdbc.queryForMap("""
                 SELECT e.id_estudiante AS student_id, u.id_usuario AS user_id
                 FROM ESTUDIANTE e JOIN USUARIO u ON u.id_usuario = e.id_usuario WHERE u.correo = ?
                 """, email);
-        return new Student(((Number) row.get("STUDENT_ID")).intValue(), ((Number) row.get("USER_ID")).intValue(),
-                JsonPath.read(response, "$.accessToken"));
+        return new Student(((Number) row.get("STUDENT_ID")).intValue(), ((Number) row.get("USER_ID")).intValue());
     }
 
     private static MockHttpServletRequestBuilder service(MockHttpServletRequestBuilder request) {
@@ -280,15 +284,14 @@ class IntegrationApiIntegrationTest {
     }
 
     private static RequestPostProcessor staff(int userId, String role) {
-        return jwt().jwt(token -> token.subject(String.valueOf(userId)))
-                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
+        return TestJwt.user(userId, role);
     }
 
-    private record Student(int studentId, int userId, String token) {
+    private record Student(int studentId, int userId) {
         RequestPostProcessor auth() { return staff(userId, "ESTUDIANTE"); }
     }
 
     private record Advisor(int userId, int advisorId) {
-        RequestPostProcessor auth() { return staff(userId, "ASESOR"); }
+        RequestPostProcessor auth() { return staff(userId, "ASESOR_ACADEMICO"); }
     }
 }

@@ -1,13 +1,14 @@
 package com.creactiva.iatutoreduadmin.finance;
 
 import com.jayway.jsonpath.JsonPath;
+import com.creactiva.iatutoreduadmin.support.TestJwt;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -17,7 +18,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(TestJwt.LookupConfiguration.class)
 class FinanceApiIntegrationTest {
     private static final RequestPostProcessor ADMIN = staff(1, "ADMIN");
 
@@ -92,7 +93,7 @@ class FinanceApiIntegrationTest {
         mvc.perform(json(post(subscriptionUrl), "{\"membershipId\":" + oro + "}").with(student.auth()))
                 .andExpect(status().isCreated());
 
-        mvc.perform(get(subscriptionUrl).with(staff(2, "ASESOR")))
+        mvc.perform(get(subscriptionUrl).with(staff(2, "ASESOR_ACADEMICO")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.active").value(true))
                 .andExpect(jsonPath("$.membership.id").value(oro));
@@ -172,9 +173,7 @@ class FinanceApiIntegrationTest {
 
     private Student registerStudent() throws Exception {
         String email = "finanzas-" + UUID.randomUUID() + "@example.com";
-        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
-                        {"name":"Alumno Finanzas","email":"%s","password":"contrasena-segura-123","academicProgram":"Bachillerato"}
-                        """.formatted(email))).andExpect(status().isCreated());
+        TestJwt.syncStudent(mvc, email);
         Map<String, Object> row = jdbc.queryForMap("""
                 SELECT e.id_estudiante AS student_id, u.id_usuario AS user_id
                 FROM ESTUDIANTE e JOIN USUARIO u ON u.id_usuario = e.id_usuario WHERE u.correo = ?
@@ -187,8 +186,7 @@ class FinanceApiIntegrationTest {
     }
 
     private static RequestPostProcessor staff(int userId, String role) {
-        return jwt().jwt(token -> token.subject(String.valueOf(userId)))
-                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
+        return TestJwt.user(userId, role);
     }
 
     private record Student(int studentId, int userId) {

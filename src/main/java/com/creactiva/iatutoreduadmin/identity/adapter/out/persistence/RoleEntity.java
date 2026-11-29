@@ -7,7 +7,7 @@ import jakarta.persistence.*;
 public class RoleEntity {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) @Column(name = "id_rol")
     private Integer id;
-    @Column(name = "nombre", nullable = false, length = 50)
+    @Column(name = "nombre", nullable = false, unique = true, length = 50)
     private String name;
     @Column(name = "permisos", columnDefinition = "TEXT")
     private String permissions;

@@ -2,8 +2,10 @@ package com.creactiva.iatutoreduadmin.identity.adapter.out.persistence;
 
 import com.creactiva.iatutoreduadmin.identity.application.port.out.IdentityPort;
 import com.creactiva.iatutoreduadmin.identity.domain.Account;
-import com.creactiva.iatutoreduadmin.identity.domain.TutorAccount;
+import com.creactiva.iatutoreduadmin.identity.domain.StaffAccount;
+import com.creactiva.iatutoreduadmin.identity.domain.StaffRole;
 import com.creactiva.iatutoreduadmin.shared.exception.ApiException;
+import com.creactiva.iatutoreduadmin.shared.security.CurrentUser;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,19 +14,20 @@ import java.util.Optional;
 
 @Repository
 public class IdentityPersistenceAdapter implements IdentityPort {
-    private static final String STUDENT_ROLE = "ESTUDIANTE";
-    private static final String TUTOR_ROLE = "TUTOR";
     private final UserJpaRepository users;
     private final RoleJpaRepository roles;
     private final StudentJpaRepository students;
     private final TutorJpaRepository tutors;
+    private final AcademicAdvisorJpaRepository advisors;
 
     public IdentityPersistenceAdapter(UserJpaRepository users, RoleJpaRepository roles,
-                                      StudentJpaRepository students, TutorJpaRepository tutors) {
+                                      StudentJpaRepository students, TutorJpaRepository tutors,
+                                      AcademicAdvisorJpaRepository advisors) {
         this.users = users;
         this.roles = roles;
         this.students = students;
         this.tutors = tutors;
+        this.advisors = advisors;
     }
 
     @Override
@@ -33,44 +36,72 @@ public class IdentityPersistenceAdapter implements IdentityPort {
     }
 
     @Override
-    @Transactional
-    public Account createStudent(String name, String email, String passwordHash, String program) {
-        RoleEntity role = roles.findByName(STUDENT_ROLE).orElseThrow(() ->
-                new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "El rol ESTUDIANTE no esta configurado."));
-        UserEntity user = users.save(new UserEntity(role, name, email, passwordHash));
-        StudentEntity student = students.save(new StudentEntity(user, program));
-        return toAccount(user, student.getStatus());
+    @Transactional(readOnly = true)
+    public Optional<Account> findById(Integer id) {
+        return users.findById(id).map(this::toAccount);
     }
 
     @Override
-    @Transactional
-    public TutorAccount createTutor(String name, String email, String passwordHash, String specialty) {
-        RoleEntity role = roles.findByName(TUTOR_ROLE).orElseThrow(() ->
-                new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "El rol TUTOR no esta configurado."));
-        UserEntity user = users.save(new UserEntity(role, name, email, passwordHash));
-        TutorEntity tutor = tutors.save(new TutorEntity(user, specialty));
-        return new TutorAccount(toAccount(user, null), tutor.getId(), tutor.getSpecialty());
+    @Transactional(readOnly = true)
+    public Optional<Account> findByAuth0Sub(String auth0Sub) {
+        return users.findByAuth0Sub(auth0Sub).map(this::toAccount);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Optional<Account> findByEmail(String email) {
         return users.findByEmail(email).map(this::toAccount);
     }
 
     @Override
-    public Optional<Account> findById(Integer id) {
-        return users.findById(id).map(this::toAccount);
+    @Transactional
+    public Account linkAuth0Sub(Integer userId, String auth0Sub) {
+        UserEntity user = users.findById(userId).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "No se encontro el usuario."));
+        user.linkAuth0Sub(auth0Sub);
+        return toAccount(users.saveAndFlush(user));
+    }
+
+    @Override
+    @Transactional
+    public Account createStudent(String auth0Sub, String name, String email, String academicProgram) {
+        UserEntity user = users.saveAndFlush(new UserEntity(role(CurrentUser.STUDENT), auth0Sub, name, email));
+        StudentEntity student = students.saveAndFlush(new StudentEntity(user, academicProgram));
+        return toAccount(user, student.getStatus());
+    }
+
+    @Override
+    @Transactional
+    public Account createAdmin(String auth0Sub, String name, String email) {
+        return toAccount(users.saveAndFlush(new UserEntity(role(CurrentUser.ADMIN), auth0Sub, name, email)), null);
+    }
+
+    @Override
+    @Transactional
+    public StaffAccount createStaff(StaffRole staffRole, String auth0Sub, String name, String email,
+                                    String profileValue) {
+        UserEntity user = users.saveAndFlush(new UserEntity(role(staffRole.name()), auth0Sub, name, email));
+        Integer profileId = switch (staffRole) {
+            case TUTOR -> tutors.saveAndFlush(new TutorEntity(user, profileValue)).getId();
+            case ASESOR_ACADEMICO -> advisors.saveAndFlush(new AcademicAdvisorEntity(user, profileValue)).getId();
+        };
+        return new StaffAccount(toAccount(user, null), staffRole, profileId);
+    }
+
+    private RoleEntity role(String name) {
+        return roles.findByName(name).orElseThrow(() ->
+                new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "El rol " + name + " no esta configurado."));
     }
 
     private Account toAccount(UserEntity user) {
-        String status = STUDENT_ROLE.equals(user.getRole().getName())
+        String status = CurrentUser.STUDENT.equals(user.getRole().getName())
                 ? students.findByUser_Id(user.getId()).map(StudentEntity::getStatus).orElse(null)
                 : null;
         return toAccount(user, status);
     }
 
     private Account toAccount(UserEntity user, String studentStatus) {
-        return new Account(user.getId(), user.getName(), user.getEmail(), user.getPasswordHash(),
+        return new Account(user.getId(), user.getAuth0Sub(), user.getName(), user.getEmail(),
                 user.getRole().getName(), studentStatus);
     }
 }

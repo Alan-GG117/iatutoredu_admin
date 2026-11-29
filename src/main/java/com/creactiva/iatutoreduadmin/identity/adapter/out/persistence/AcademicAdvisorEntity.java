@@ -12,4 +12,9 @@ public class AcademicAdvisorEntity {
     @Column(name = "region_asignada", nullable = false, length = 100)
     private String assignedRegion;
     protected AcademicAdvisorEntity() { }
+    public AcademicAdvisorEntity(UserEntity user, String assignedRegion) {
+        this.user = user; this.assignedRegion = assignedRegion;
+    }
+    public Integer getId() { return id; }
+    public String getAssignedRegion() { return assignedRegion; }
 }

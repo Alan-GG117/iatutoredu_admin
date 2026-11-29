@@ -11,7 +11,7 @@ public class RoleBootstrap {
     @Bean
     ApplicationRunner ensureBaseRoles(RoleJpaRepository roles) {
         return args -> {
-            for (String roleName : List.of("ESTUDIANTE", "TUTOR", "ASESOR", "ADMIN")) {
+            for (String roleName : List.of("ESTUDIANTE", "TUTOR", "ASESOR_ACADEMICO", "ADMIN")) {
                 if (!roles.existsByName(roleName)) {
                     roles.save(new RoleEntity(roleName));
                 }

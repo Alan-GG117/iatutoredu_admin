@@ -1,13 +1,14 @@
 package com.creactiva.iatutoreduadmin.operations;
 
 import com.jayway.jsonpath.JsonPath;
+import com.creactiva.iatutoreduadmin.support.TestJwt;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -20,7 +21,6 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.startsWith;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -29,9 +29,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(TestJwt.LookupConfiguration.class)
 class OperationsApiIntegrationTest {
     private static final RequestPostProcessor ADMIN = staff(1, "ADMIN");
-    private static final String PASSWORD = "contrasena-segura-123";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -102,7 +102,7 @@ class OperationsApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("FINALIZADA"))
                 .andExpect(jsonPath("$.bookingStatus").value("COMPLETA"));
-        mvc.perform(get(reportUrl).with(staff(2, "ASESOR")))
+        mvc.perform(get(reportUrl).with(staff(2, "ASESOR_ACADEMICO")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.obstacles").value("Regla de la cadena"));
         mvc.perform(get("/api/v1/tutoring/sessions/" + sessionId).with(other.auth()))
@@ -179,13 +179,9 @@ class OperationsApiIntegrationTest {
     }
 
     @Test
-    void adminRegistersTutorWhoCanLogIn() throws Exception {
+    void registeredTutorIsListedAndStaffEndpointRejectsInvalidRequests() throws Exception {
         Tutor tutor = createTutor();
 
-        mvc.perform(json(post("/api/v1/auth/login"), "{\"email\":\"%s\",\"password\":\"%s\"}"
-                        .formatted(tutor.email(), PASSWORD)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.user.role").value("TUTOR"));
         mvc.perform(get("/api/v1/tutoring/tutors").with(staff(5, "ESTUDIANTE")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.tutorId == %d)].specialty".formatted(tutor.tutorId()))
@@ -195,7 +191,7 @@ class OperationsApiIntegrationTest {
         mvc.perform(json(post("/api/v1/users/tutors"), body).with(ADMIN))
                 .andExpect(status().isConflict());
         mvc.perform(json(post("/api/v1/users/tutors"), tutorBody("otro-" + UUID.randomUUID() + "@example.com"))
-                        .with(staff(9, "ASESOR")))
+                        .with(staff(9, "ASESOR_ACADEMICO")))
                 .andExpect(status().isForbidden());
         mvc.perform(json(post("/api/v1/users/tutors"), "{\"name\":\"Sin correo\"}").with(ADMIN))
                 .andExpect(status().isBadRequest());
@@ -278,24 +274,25 @@ class OperationsApiIntegrationTest {
                 createdAt, closedAt, ticketId);
     }
 
-    private Tutor createTutor() throws Exception {
+    /** Tutor con perfil completo creado directamente en BD (el alta via API pasa por Auth0; ver StaffProvisioningApiIntegrationTest). */
+    private Tutor createTutor() {
         String email = "tutor-" + UUID.randomUUID() + "@example.com";
-        String body = mvc.perform(json(post("/api/v1/users/tutors"), tutorBody(email)).with(ADMIN))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.specialty").value("Matematicas"))
-                .andReturn().getResponse().getContentAsString();
-        return new Tutor(JsonPath.read(body, "$.tutorId"), JsonPath.read(body, "$.userId"), email);
+        Integer roleId = jdbc.queryForObject("SELECT id_rol FROM ROL WHERE nombre = 'TUTOR'", Integer.class);
+        jdbc.update("INSERT INTO USUARIO (id_rol, nombre, correo, fecha_registro) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                roleId, "Tutor Prueba", email);
+        Integer userId = jdbc.queryForObject("SELECT id_usuario FROM USUARIO WHERE correo = ?", Integer.class, email);
+        jdbc.update("INSERT INTO TUTOR (id_usuario, especialidad) VALUES (?, ?)", userId, "Matematicas");
+        Integer tutorId = jdbc.queryForObject("SELECT id_tutor FROM TUTOR WHERE id_usuario = ?", Integer.class, userId);
+        return new Tutor(tutorId, userId, email);
     }
 
     private static String tutorBody(String email) {
-        return """
-                {"name":"Tutor Prueba","email":"%s","password":"%s","specialty":"Matematicas"}
-                """.formatted(email, PASSWORD);
+        return "{\"name\":\"Tutor Prueba\",\"email\":\"%s\"}".formatted(email);
     }
 
     private Advisor createAdvisor() {
         String email = "asesor-" + UUID.randomUUID() + "@example.com";
-        Integer roleId = jdbc.queryForObject("SELECT id_rol FROM ROL WHERE nombre = 'ASESOR'", Integer.class);
+        Integer roleId = jdbc.queryForObject("SELECT id_rol FROM ROL WHERE nombre = 'ASESOR_ACADEMICO'", Integer.class);
         jdbc.update("INSERT INTO USUARIO (id_rol, nombre, correo, contrasena_hash, fecha_registro) " +
                 "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)", roleId, "Asesor Soporte", email, "hash-solo-prueba");
         Integer userId = jdbc.queryForObject("SELECT id_usuario FROM USUARIO WHERE correo = ?", Integer.class, email);
@@ -313,9 +310,7 @@ class OperationsApiIntegrationTest {
 
     private Student registerStudent() throws Exception {
         String email = "agenda-" + UUID.randomUUID() + "@example.com";
-        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
-                        {"name":"Alumno Agenda","email":"%s","password":"%s","academicProgram":"Bachillerato"}
-                        """.formatted(email, PASSWORD))).andExpect(status().isCreated());
+        TestJwt.syncStudent(mvc, email);
         Map<String, Object> row = jdbc.queryForMap("""
                 SELECT e.id_estudiante AS student_id, u.id_usuario AS user_id
                 FROM ESTUDIANTE e JOIN USUARIO u ON u.id_usuario = e.id_usuario WHERE u.correo = ?
@@ -358,8 +353,7 @@ class OperationsApiIntegrationTest {
     }
 
     private static RequestPostProcessor staff(int userId, String role) {
-        return jwt().jwt(token -> token.subject(String.valueOf(userId)))
-                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
+        return TestJwt.user(userId, role);
     }
 
     private record Student(int studentId, int userId) {
@@ -371,6 +365,6 @@ class OperationsApiIntegrationTest {
     }
 
     private record Advisor(int userId, int advisorId) {
-        RequestPostProcessor auth() { return staff(userId, "ASESOR"); }
+        RequestPostProcessor auth() { return staff(userId, "ASESOR_ACADEMICO"); }
     }
 }
