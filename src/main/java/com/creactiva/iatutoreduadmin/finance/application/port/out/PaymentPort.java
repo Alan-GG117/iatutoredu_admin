@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface PaymentPort {
-    /** Registra un pago inmediato, ya {@code COMPLETADO} (monedero o recarga simulada). */
+    /** Registra un pago inmediato, ya {@code COMPLETADO} (compra con saldo del monedero). */
     Payment record(Integer userId, Integer membershipId, BigDecimal amount, PaymentMethod method,
                    LocalDateTime paidAt);
 

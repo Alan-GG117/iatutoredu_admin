@@ -12,7 +12,7 @@ public record Payment(Integer id, Integer userId, Integer membershipId, BigDecim
     /** Moneda de todos los cobros del prototipo (PAGO.moneda). */
     public static final String DEFAULT_CURRENCY = "MXN";
 
-    /** Pago inmediato (monedero o recarga simulada): nace completado y en la moneda por defecto. */
+    /** Pago inmediato con saldo del monedero: nace completado y en la moneda por defecto. */
     public Payment(Integer id, Integer userId, Integer membershipId, BigDecimal amount, PaymentMethod method,
                    LocalDateTime paidAt) {
         this(id, userId, membershipId, amount, method, paidAt, PaymentStatus.COMPLETADO, DEFAULT_CURRENCY);

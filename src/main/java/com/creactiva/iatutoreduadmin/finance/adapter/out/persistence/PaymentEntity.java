@@ -51,7 +51,7 @@ public class PaymentEntity {
 
     protected PaymentEntity() { }
 
-    /** Pago inmediato (monedero o recarga simulada): nace COMPLETADO. */
+    /** Pago inmediato con saldo del monedero: nace COMPLETADO. */
     public PaymentEntity(Integer userId, Integer membershipId, BigDecimal amount, PaymentMethod method,
                          LocalDateTime paidAt) {
         this(userId, membershipId, amount, Payment.DEFAULT_CURRENCY, method, PaymentStatus.COMPLETADO, paidAt, null);

@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
-/** Historial de pagos (recargas simuladas y compras de membresia) de un estudiante. */
+/** Historial de pagos (recargas con Stripe y compras de membresia) de un estudiante. */
 @Service
 public class PaymentService {
     private final PaymentPort payments;

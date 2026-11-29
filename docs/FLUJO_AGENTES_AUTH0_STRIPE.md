@@ -15,14 +15,26 @@
 | 0. Plataforma (MySQL 8, JDK 21, Flyway `V1`) | Implementada | `docs/reportes_integraciones/fase0.md` |
 | 1. Auth0 (Resource Server, `/users/me/sync`, alta de personal; `V2__auth0_identity.sql`) | Implementada | `docs/reportes_integraciones/fase1.md` |
 | 2. Stripe Checkout + webhooks idempotentes (`V3__stripe_payments.sql`) | Implementada | `docs/reportes_integraciones/fase2.md` |
-| 3. Verificación integral y preparación para AWS | Parcial: se hicieron la limpieza (recarga simulada y `src/main/resources/schema.sql` retirados) y el `README.md`; faltan la validación contra MySQL real, Testcontainers y actuator | — |
+| 3. Consultas financieras del estudiante autenticado (`/api/v1/finance/me/*`) | Implementada | `docs/reportes_integraciones/fase3.md` |
+| 4. Verificación integral y preparación para AWS | Parcial: hechos la limpieza (recarga simulada y `src/main/resources/schema.sql` retirados), `.env.example` sin secretos y `README.md`; faltan la validación contra MySQL real, Testcontainers y actuator | — |
+
+### Arquitectura final implementada (resumen)
+
+| Pieza | Implementación |
+|---|---|
+| Esquema | Flyway: `V1__init_schema.sql`, `V2__auth0_identity.sql`, `V3__stripe_payments.sql`. `ddl-auto=validate`, `spring.sql.init.mode=never`. No existe `src/main/resources/schema.sql`. |
+| Configuración | `application.properties` con `${VARIABLE}`; `.env` opcional (`spring.config.import`), plantilla en `.env.example`. |
+| Seguridad | `@Order(1)` `/api/v1/internal/**` con `X-API-Key`; `@Order(2)` resto de `/api/v1/**` con JWT RS256 de Auth0 (issuer + audience + roles del claim `<namespace>roles`). Única ruta pública: `POST /api/v1/webhooks/stripe`. |
+| Identidad | `sub` de Auth0 → `USUARIO.auth0_sub` → `id_usuario` local (`AuthenticatedUserFilter`). Sin sincronizar → 403. |
+| Pagos | Stripe Checkout (`PaymentGatewayPort` / `StripePaymentAdapter`): `PAGO` `PENDIENTE` al iniciar; solo el webhook firmado (`checkout.session.*`) lo confirma o falla. La recarga simulada fue retirada. |
+| Consultas del estudiante | `GET /api/v1/finance/me/wallet`, `/me/payments`, `/me/subscription` (rol `ESTUDIANTE`, sin `studentId` en la ruta) y `GET /api/v1/finance/memberships` (cualquier JWT). |
 
 ## 0. Reglas Globales para los Agentes (Guardrails)
 
 Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las siguientes reglas:
 
 1. **Respetar la arquitectura hexagonal:** No mezclar lógica de negocio en controladores (`adapter/in/web`) ni dependencias de frameworks/SDKs (Stripe, Auth0) dentro de `domain` o `application`. Toda comunicación externa debe pasar por puertos de salida y sus adaptadores (`adapter/out`).
-2. **Cero secretos en el repositorio:** Todas las credenciales, llaves y URLs de terceros deben inyectarse mediante variables de entorno en `application.yml` (ej. `${STRIPE_SECRET_KEY}`, `${AUTH0_MGMT_CLIENT_SECRET}`). Nunca quemar valores reales ni de prueba en archivos versionados.
+2. **Cero secretos en el repositorio:** Todas las credenciales, llaves y URLs de terceros deben inyectarse mediante variables de entorno en `application.properties` (ej. `${STRIPE_SECRET_KEY}`, `${AUTH0_MGMT_CLIENT_SECRET}`). Nunca quemar valores reales ni de prueba en archivos versionados.
 3. **Preservar la seguridad interna:** La cadena de seguridad `/api/v1/internal/**` autenticada mediante `X-API-Key` (en tiempo constante) **no debe romperse ni mezclarse** con la autenticación JWT de Auth0.
 4. **No alterar módulos fuera de alcance:** No modificar `academic`, `crm` ni `operations` salvo ajustes estrictamente necesarios en pruebas de seguridad por el cambio de JWT.
 5. **Validación obligatoria al cierre de cada fase:** Ninguna fase se considera terminada hasta que `./mvnw test` pase en verde y la aplicación arranque correctamente contra una instancia real de MySQL 8.0.16+ con `spring.jpa.hibernate.ddl-auto=validate`.
@@ -39,13 +51,13 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
 2. **Integración de Flyway:**
    * Agregar las dependencias `flyway-core` y `flyway-mysql` en `pom.xml`.
    * Crear `src/main/resources/db/migration/V1__init_schema.sql` tomando como base el DDL oficial de `docs/database/schema.sql`, **eliminando cualquier instrucción destructiva** (`DROP TABLE`, `DROP DATABASE`).
-   * Configurar Flyway en `application.yml` manteniendo `spring.jpa.hibernate.ddl-auto=validate` y `spring.sql.init.mode=never`.
+   * Configurar Flyway en `application.properties` manteniendo `spring.jpa.hibernate.ddl-auto=validate` y `spring.sql.init.mode=never`.
    * Desactivar Flyway únicamente en el perfil de pruebas H2 si las pruebas unitarias siguen usando generación de esquema en memoria, o habilitarlo con compatibilidad adecuada.
 3. **Validación de arranque real (MySQL + JDK 21):**
    * Arrancar la aplicación contra el contenedor de MySQL 8.0 usando JDK 21.
    * Corregir cualquier discrepancia entre las entidades JPA y el DDL oficial que falle bajo `ddl-auto=validate` (tipos de datos, longitudes, enums, restricciones `CHECK`).
 4. **Saneamiento de configuración:**
-   * Revisar `application.yml` y limpiar configuraciones locales residuales.
+   * Revisar `application.properties` y limpiar configuraciones locales residuales.
    * Crear un archivo `.env.example` documentando todas las variables de entorno actuales y futuras.
 
 ### Criterio de aceptación (DoD)
@@ -72,7 +84,7 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
 * Crear los roles: `ESTUDIANTE`, `TUTOR`, `ASESOR_ACADEMICO`, `ADMIN`.
 * Pre-crear la(s) cuenta(s) inicial(es) de `ADMIN` en Auth0 y asignarles el rol `ADMIN`.
 * Configurar la **Auth0 Action (Post-Login)** para inyectar los roles en el `idToken` y `accessToken` bajo `https://api.iatutoredu.com/roles`, asignando `['ESTUDIANTE']` por defecto cuando el usuario no tenga roles explícitos.
-* Crear una aplicación **Machine to Machine (M2M)** en Auth0 autorizada para la **Auth0 Management API** con únicamente los scopes: `create:users`, `read:roles`, `update:roles` y `create:user_tickets`.
+* Crear una aplicación **Machine to Machine (M2M)** en Auth0 autorizada para la **Auth0 Management API** con únicamente los scopes: `create:users`, `read:roles`, `create:role_members` y `create:user_tickets`.
 * Proveer al entorno local: `AUTH0_ISSUER_URI`, `AUTH0_AUDIENCE`, `AUTH0_MGMT_DOMAIN`, `AUTH0_MGMT_CLIENT_ID` y `AUTH0_MGMT_CLIENT_SECRET`.
 
 ### Tareas del agente
@@ -82,7 +94,7 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
    * Modificar la columna de contraseña en `USUARIO` para que sea `NULL` (ya no se gestionan contraseñas locales).
    * Actualizar la entidad JPA `Usuario` y sus repositorios para soportar búsqueda por `auth0_sub`.
 2. **Configuración de Seguridad (`shared`):**
-   * Configurar `spring.security.oauth2.resourceserver.jwt.issuer-uri=${AUTH0_ISSUER_URI}` y validación del claim `aud` contra `${AUTH0_AUDIENCE}`.
+   * Configurar `app.security.auth0.issuer-uri=${AUTH0_ISSUER_URI}` y `app.security.auth0.audience=${AUTH0_AUDIENCE}`. El `JwtDecoder` (RS256, JWKS del tenant) valida el *issuer* exacto y el claim `aud`.
    * Implementar un `JwtAuthenticationConverter` personalizado que extraiga los roles del custom claim `https://api.iatutoredu.com/roles` y los convierta a `GrantedAuthority` (`ROLE_ESTUDIANTE`, `ROLE_TUTOR`, `ROLE_ASESOR_ACADEMICO`, `ROLE_ADMIN`).
    * Eliminar el uso de `JWT_SECRET` y el generador/validador local de JWT.
    * Confirmar que la cadena de seguridad para `/api/v1/internal/**` (`X-API-Key`) permanece independiente e intacta.
@@ -123,7 +135,7 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
 ### Prerrequisito manual (Humano)
 
 * Activar cuenta Stripe en **Modo Test** y obtener `STRIPE_SECRET_KEY` (`sk_test_...`).
-* Instalar Stripe CLI y ejecutar `stripe listen --forward-to localhost:8080/api/v1/webhooks/stripe`. El secreto `whsec_...` que imprime va en `STRIPE_WEBHOOK_SECRET`.
+* Instalar Stripe CLI y ejecutar `stripe listen --api-key sk_test_... --forward-to localhost:8080/api/v1/webhooks/stripe`. El secreto `whsec_...` que imprime va en `STRIPE_WEBHOOK_SECRET` del `.env` local (nunca en `.env.example`).
 * Definir `STRIPE_SUCCESS_URL` (con `{CHECKOUT_SESSION_ID}`, ej. `http://localhost:4200/pagos/exito?session_id={CHECKOUT_SESSION_ID}`) y `STRIPE_CANCEL_URL` (ej. `http://localhost:4200/pagos/cancelado`).
 
 ### Implementación
@@ -206,6 +218,25 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
 
 `GET /api/v1/finance/payments/{studentId}` incluye `status` y `currency` en cada pago.
 
+## Fase 3: Consultas financieras del estudiante autenticado — implementada
+
+**Objetivo:** que el frontend consulte saldo, movimientos, pagos, membresía vigente y catálogo sin conocer ni enviar `studentId`.
+
+* **Identidad sin IDOR:** el estudiante se resuelve exclusivamente con el `sub` del JWT (`CurrentUser` → `FinanceAccessPolicy.currentStudentId`). Clase protegida con `@PreAuthorize("hasRole('ESTUDIANTE')")`. Usuario sin sincronizar, sin perfil `ESTUDIANTE` o con otro rol → `403` `ProblemDetail`.
+* **Hexagonal:** `StudentFinanceController` → `WalletService.myWallet`, `PaymentService.myHistory`, `SubscriptionService.mine` → puertos existentes. `WalletMovement` expone `paymentId` (`MOVIMIENTO_MONEDERO.id_pago`). Ninguna entidad JPA sale del adaptador de persistencia.
+* `GET /me/wallet` es de solo lectura: sin monedero devuelve saldo `0.00` y no lo crea.
+* Suscripción activa = último `PAGO` `COMPLETADO` con membresía y `fecha ≤ ahora < fecha + duracion_dias`.
+* Pruebas: `StudentFinanceMeApiIntegrationTest` (401 sin JWT, 403 para `TUTOR`/`ADMIN`/no sincronizado/sin perfil, 200 con datos reales y suscripción activa o vencida).
+
+### Contratos
+
+| Endpoint | Seguridad | Respuesta `200` |
+|---|---|---|
+| `GET /api/v1/finance/me/wallet` | JWT, rol `ESTUDIANTE` | `{ "balance": 250.00, "currency": "MXN", "movements": [{ "id": 1, "type": "ABONO", "amount": 250.00, "date": "...", "paymentId": 10 }] }` (más reciente primero; `paymentId` `null` en cargos) |
+| `GET /api/v1/finance/me/payments` | JWT, rol `ESTUDIANTE` | `[{ "id": 10, "membershipId": null, "amount": 250.00, "method": "STRIPE", "paidAt": "...", "status": "COMPLETADO", "currency": "MXN" }]` (más reciente primero) |
+| `GET /api/v1/finance/me/subscription` | JWT, rol `ESTUDIANTE` | `{ "active": true, "membershipId": 1, "membershipName": "...", "expiresAt": "..." }` o `{ "active": false, "membershipId": null, "membershipName": null, "expiresAt": null }` |
+| `GET /api/v1/finance/memberships` | Cualquier JWT | `[{ "id": 1, "name": "...", "price": 200.00, "durationDays": 30 }]` |
+
 ### Criterio de aceptación (DoD)
 
 * [ ] Migración `V3__stripe_payments.sql` aplicada y validada con Hibernate en MySQL 8.0 (pendiente: solo se validó sobre H2).
@@ -214,7 +245,7 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
 * [x] Un reenvío del mismo evento no duplica el saldo ni genera error 500.
 * [x] La recarga simulada fue retirada.
 
-## Fase 3: Verificación Integral y Preparación para AWS
+## Fase 4: Verificación Integral y Preparación para AWS
 
 **Objetivo:** Confirmar que el sistema completo funciona sobre MySQL real, resiste concurrencia básica y está listo para desplegarse en AWS (ECS / App Runner / EC2 + Amazon RDS).
 
@@ -223,15 +254,15 @@ Todo agente que ejecute una fase de este plan **debe cumplir estrictamente** las
 1. **Pruebas de integración contra MySQL real:**
    * Ejecutar una prueba de integración (con Testcontainers `mysql:8.0` o contra el contenedor local) que valide de principio a fin: Flyway `V1` → `V3`, `ddl-auto=validate`, y concurrencia en webhooks duplicados + movimientos simultáneos del monedero.
 2. **Auditoría de configuración para AWS:**
-   * Verificar que no exista ninguna referencia a `localhost`, contraseñas quemadas o perfiles de desarrollo activos por defecto en `application.yml`.
-   * Confirmar que todas las variables requeridas estén listadas en `.env.example` agrupadas por bloque: Base de datos (RDS), Auth0 (Resource Server + Management API), Stripe, Integración Interna y Negocio.
+   * Verificar que no exista ninguna referencia a `localhost`, contraseñas quemadas o perfiles de desarrollo activos por defecto en `application.properties`.
+   * Confirmar que todas las variables requeridas estén listadas en `.env.example` agrupadas por bloque: Base de datos (RDS), Auth0 (Resource Server + Management API), Stripe, Integración Interna y Negocio. **Hecho:** agrupadas y sin valores secretos.
    * Exponer un endpoint de salud (`/actuator/health` si se agrega `spring-boot-starter-actuator`) para los *health checks* del balanceador en AWS.
 3. **Actualización documental:**
-   * Actualizar `README.md` con las instrucciones de arranque local usando Docker (MySQL 8), Auth0 y Stripe CLI.
+   * Actualizar `README.md` con las instrucciones de arranque local usando Docker (MySQL 8), Auth0 y Stripe CLI. **Hecho.**
    * Actualizar `estadoactual.md` registrando las migraciones, pruebas en MySQL/JDK 21 y el nuevo estado de identidad y pagos.
 
 ### Criterio de aceptación (DoD)
 
 * [ ] Suite completa en verde (unitarias + integración en MySQL 8.0 real + JDK 21).
 * [ ] Repositorio libre de secretos y configuraciones locales hardcodeadas.
-* [ ] `.env.example` y `README.md` actualizados y listos para despliegue en AWS.
+* [x] `.env.example` y `README.md` actualizados para el arranque local (falta la guía específica de despliegue en AWS).

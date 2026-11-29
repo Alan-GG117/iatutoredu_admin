@@ -12,7 +12,7 @@ Este servicio gestiona todo lo que no es conversación con el agente IA:
 
 > **Estado:** prototipo operativo.
 > - Fases funcionales 0 a 6 implementadas.
-> - Integraciones externas: esquema versionado con Flyway, autenticación delegada en Auth0 y cobros reales con Stripe Checkout en modo Test (`docs/reportes_integraciones/`).
+> - Integraciones externas: esquema versionado con Flyway, autenticación delegada en Auth0, cobros reales con Stripe Checkout en modo Test y consultas financieras del estudiante autenticado (`/api/v1/finance/me/*`). Ver `docs/reportes_integraciones/`.
 > - La suite de pruebas pasa en verde con JDK 21 sobre H2.
 > - Falta acreditar el arranque y las migraciones V1→V3 contra MySQL 8.0 real.
 
@@ -57,7 +57,12 @@ Los módulos se comunican **solo mediante puertos de salida**. Los SDK y APIs de
 
 ## Requisitos
 
-- **JDK 21.** Si tienes varias versiones, apunta `JAVA_HOME` a la 21 antes de usar `mvnw`.
+- **JDK 21.** Si tienes varias versiones, apunta `JAVA_HOME` a la 21 antes de usar `mvnw` (comprueba con `./mvnw -v`):
+
+  ```bash
+  export JAVA_HOME="/c/Program Files/Java/jdk-21"            # Git Bash (ajusta la ruta)
+  $env:JAVA_HOME = "C:\Program Files\Java\jdk-21"           # PowerShell
+  ```
 - **MySQL 8.0.16+**: con Docker Compose (incluido) o una instancia local o RDS.
 - Un tenant de **Auth0** y una cuenta de **Stripe** en modo Test (ver más abajo).
 - [Stripe CLI](https://docs.stripe.com/stripe-cli), para probar los webhooks en local.
@@ -140,19 +145,20 @@ Flujo de usuarios:
 
 1. Activa el **modo Test** y copia la llave secreta (`sk_test_...`) a `STRIPE_SECRET_KEY`.
 2. Define `STRIPE_SUCCESS_URL` y `STRIPE_CANCEL_URL`. La primera debe incluir `{CHECKOUT_SESSION_ID}`; por ejemplo, `http://localhost:4200/pagos/exito?session_id={CHECKOUT_SESSION_ID}`.
-3. Para recibir webhooks en local con Stripe CLI:
+3. Para recibir webhooks en local con Stripe CLI, usa la misma llave de prueba (así no hace falta `stripe login`):
 
    ```bash
-   stripe login
-   stripe listen --forward-to localhost:8080/api/v1/webhooks/stripe
+   stripe listen --api-key sk_test_... --forward-to localhost:8080/api/v1/webhooks/stripe
    ```
 
-   `stripe listen` imprime un secreto `whsec_...`: cópialo a `STRIPE_WEBHOOK_SECRET` y reinicia la aplicación.
+   `stripe listen` imprime un secreto `whsec_...`: cópialo a `STRIPE_WEBHOOK_SECRET` y reinicia la aplicación. El secreto es propio de tu equipo y de tu CLI; no lo subas al repositorio.
+   Si prefieres no pasar la llave por la línea de comandos, usa `stripe login` y omite `--api-key`.
 4. Prueba de punta a punta:
    1. Con el token de un estudiante, llama a `POST /api/v1/payments/checkout/wallet` con `{"amount": 250.00}`.
    2. Abre el `checkoutUrl` devuelto y paga con la tarjeta de prueba `4242 4242 4242 4242` (cualquier fecha futura y cualquier CVC).
    3. Stripe CLI reenvía `checkout.session.completed`. El `PAGO` pasa a `COMPLETADO` y el monedero recibe el abono.
-   4. Reenviar el mismo evento (`stripe events resend evt_...`) responde `DUPLICADO` y no vuelve a abonar.
+   4. `GET /api/v1/finance/me/wallet` muestra el nuevo saldo y el `ABONO` con su `paymentId`.
+   5. Reenviar el mismo evento (`stripe events resend evt_... --api-key sk_test_...`) responde `DUPLICADO` y no vuelve a abonar.
 
    `stripe trigger checkout.session.completed` genera una sesión que no existe en `PAGO`, así que el backend la acepta pero la responde como `IGNORADO`. Sirve para comprobar la firma, no el abono.
 
@@ -198,6 +204,13 @@ Todos los errores se devuelven como `application/problem+json`.
   - Por la transición atómica `PENDIENTE` → `COMPLETADO`, que se hace con `FOR UPDATE`.
   - Por `MOVIMIENTO_MONEDERO.id_pago` único.
 
+- **Consultas del estudiante autenticado** (rol `ESTUDIANTE`; el estudiante se resuelve por el `sub` del JWT, nunca por parámetro):
+  - `GET /finance/me/wallet` → `{balance, currency, movements[{id, type, amount, date, paymentId}]}`, del más reciente al más antiguo.
+  - `GET /finance/me/payments` → historial de pagos con `status` y `currency`.
+  - `GET /finance/me/subscription` → `{active, membershipId, membershipName, expiresAt}` (campos en `null` si no hay membresía vigente).
+  - Usuario sin sincronizar, sin perfil de estudiante o con otro rol: 403.
+- **Catálogo:** `GET /finance/memberships` → `[{id, name, price, durationDays}]`, disponible para cualquier JWT.
+
 ## Endpoints principales
 
 Todos cuelgan de `/api/v1`.
@@ -210,7 +223,8 @@ Todos cuelgan de `/api/v1`.
 | Trayectoria | `GET /academic/progress/{studentId}`; actividades y evaluaciones en `/academic/activities/...` y `/academic/evaluations/...` |
 | CRM | `/crm/students/{studentId}` (expediente, `status`, `transitions`, `advisor`, `documents`) |
 | Membresías | `GET/POST /finance/memberships`, `GET/PUT/DELETE /finance/memberships/{id}` |
-| Finanzas | `GET /finance/wallet/{studentId}`, `GET/POST /finance/subscriptions/{studentId}`, `GET /finance/payments/{studentId}` |
+| Finanzas (estudiante autenticado) | `GET /finance/me/wallet`, `GET /finance/me/payments`, `GET /finance/me/subscription` |
+| Finanzas (por estudiante) | `GET /finance/wallet/{studentId}`, `GET/POST /finance/subscriptions/{studentId}`, `GET /finance/payments/{studentId}` (el propio estudiante, ASESOR o ADMIN) |
 | Pagos con Stripe | `POST /payments/checkout/wallet` `{amount}`, `POST /payments/checkout/membership` `{membershipId}` → `{checkoutUrl, sessionId}`; `POST /webhooks/stripe` (público, firmado) |
 | Tutorías | `/tutoring/tutors`, `/tutoring/tutors/{tutorId}/agenda`, `/tutoring/bookings`, `/tutoring/sessions/...` (incluye `closure-report`) |
 | Soporte | `/support/tickets` (alta, asignación, respuesta, cierre), `/support/sla` |
