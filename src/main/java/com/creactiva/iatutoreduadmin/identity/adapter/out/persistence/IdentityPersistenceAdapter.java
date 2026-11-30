@@ -66,14 +66,14 @@ public class IdentityPersistenceAdapter implements IdentityPort {
     @Transactional
     public Account createStudent(String auth0Sub, String name, String email, String academicProgram) {
         UserEntity user = users.saveAndFlush(new UserEntity(role(CurrentUser.STUDENT), auth0Sub, name, email));
-        StudentEntity student = students.saveAndFlush(new StudentEntity(user, academicProgram));
-        return toAccount(user, student.getStatus());
+        students.saveAndFlush(new StudentEntity(user, academicProgram));
+        return toAccount(user);
     }
 
     @Override
     @Transactional
     public Account createAdmin(String auth0Sub, String name, String email) {
-        return toAccount(users.saveAndFlush(new UserEntity(role(CurrentUser.ADMIN), auth0Sub, name, email)), null);
+        return toAccount(users.saveAndFlush(new UserEntity(role(CurrentUser.ADMIN), auth0Sub, name, email)));
     }
 
     @Override
@@ -85,7 +85,7 @@ public class IdentityPersistenceAdapter implements IdentityPort {
             case TUTOR -> tutors.saveAndFlush(new TutorEntity(user, profileValue)).getId();
             case ASESOR_ACADEMICO -> advisors.saveAndFlush(new AcademicAdvisorEntity(user, profileValue)).getId();
         };
-        return new StaffAccount(toAccount(user, null), staffRole, profileId);
+        return new StaffAccount(toAccount(user), staffRole, profileId);
     }
 
     private RoleEntity role(String name) {
@@ -94,14 +94,12 @@ public class IdentityPersistenceAdapter implements IdentityPort {
     }
 
     private Account toAccount(UserEntity user) {
-        String status = CurrentUser.STUDENT.equals(user.getRole().getName())
-                ? students.findByUser_Id(user.getId()).map(StudentEntity::getStatus).orElse(null)
-                : null;
-        return toAccount(user, status);
-    }
-
-    private Account toAccount(UserEntity user, String studentStatus) {
+        Optional<StudentEntity> student = students.findByUser_Id(user.getId());
+        Optional<TutorEntity> tutor = tutors.findByUser_Id(user.getId());
+        Optional<AcademicAdvisorEntity> advisor = advisors.findByUser_Id(user.getId());
         return new Account(user.getId(), user.getAuth0Sub(), user.getName(), user.getEmail(),
-                user.getRole().getName(), studentStatus);
+                user.getRole().getName(), student.map(StudentEntity::getStatus).orElse(null),
+                student.map(StudentEntity::getId).orElse(null), tutor.map(TutorEntity::getId).orElse(null),
+                advisor.map(AcademicAdvisorEntity::getId).orElse(null));
     }
 }

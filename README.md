@@ -13,7 +13,7 @@ Este servicio gestiona todo lo que no es conversación con el agente IA:
 > **Estado:** prototipo operativo.
 > - Fases funcionales 0 a 6 implementadas.
 > - Integraciones externas: esquema versionado con Flyway, autenticación delegada en Auth0, cobros reales con Stripe Checkout en modo Test y consultas financieras del estudiante autenticado (`/api/v1/finance/me/*`). Ver `docs/reportes_integraciones/`.
-> - La suite de pruebas pasa en verde con JDK 21 sobre H2.
+> - La suite de pruebas (163 pruebas) pasa en verde con JDK 21 sobre H2.
 > - Falta acreditar el arranque y las migraciones V1→V3 contra MySQL 8.0 real.
 
 ## Tecnologías
@@ -139,6 +139,7 @@ Configuración en el panel de Auth0, una sola vez por tenant:
 
 Flujo de usuarios:
 - **Estudiantes:** se registran con Universal Login. Luego el frontend llama a `POST /api/v1/users/me/sync`, que es idempotente: crea `USUARIO` + `ESTUDIANTE` e indica si es un registro nuevo.
+- **Respuesta de `/users/me/sync`** (para cualquier rol): `{isNewStudent, userId, name, email, role, studentId, tutorId, advisorId}`. Solo viene informado el id de perfil que corresponde al rol; los demás llegan en `null` (un ADMIN no tiene ninguno). El frontend usa estos ids en las rutas `/{studentId}` y `/{tutorId}`.
 - **Tutores y asesores:** los da de alta un ADMIN con `POST /api/v1/users/tutors` y `/advisors`. El backend los crea en Auth0, les asigna el rol y genera el enlace para que definan su contraseña.
 
 ### 5. Stripe
@@ -220,14 +221,14 @@ Todos cuelgan de `/api/v1`.
 | Usuarios | `POST /users/me/sync`, `GET /users/{id}`, `POST /users/tutors` y `POST /users/advisors` (ADMIN) |
 | Materias | `GET/POST /academic/subjects`, `GET/PUT/DELETE /academic/subjects/{id}` |
 | Plan académico | `GET/POST/PUT /academic/plans/{studentId}`, `PATCH /academic/plans/{studentId}/subjects/{subjectId}` |
-| Trayectoria | `GET /academic/progress/{studentId}`; actividades y evaluaciones en `/academic/activities/...` y `/academic/evaluations/...` |
+| Trayectoria | `GET /academic/progress/{studentId}`; `GET/POST /academic/activities/{studentId}`, `PATCH /academic/activities/{studentId}/{activityId}/complete`; `GET/POST /academic/evaluations/{studentId}` |
 | CRM | `/crm/students/{studentId}` (expediente, `status`, `transitions`, `advisor`, `documents`) |
 | Membresías | `GET/POST /finance/memberships`, `GET/PUT/DELETE /finance/memberships/{id}` |
 | Finanzas (estudiante autenticado) | `GET /finance/me/wallet`, `GET /finance/me/payments`, `GET /finance/me/subscription` |
 | Finanzas (por estudiante) | `GET /finance/wallet/{studentId}`, `GET/POST /finance/subscriptions/{studentId}`, `GET /finance/payments/{studentId}` (el propio estudiante, ASESOR o ADMIN) |
 | Pagos con Stripe | `POST /payments/checkout/wallet` `{amount}`, `POST /payments/checkout/membership` `{membershipId}` → `{checkoutUrl, sessionId}`; `POST /webhooks/stripe` (público, firmado) |
-| Tutorías | `/tutoring/tutors`, `/tutoring/tutors/{tutorId}/agenda`, `/tutoring/bookings`, `/tutoring/sessions/...` (incluye `closure-report`) |
-| Soporte | `/support/tickets` (alta, asignación, respuesta, cierre), `/support/sla` |
+| Tutorías | `GET /tutoring/tutors`, `GET /tutoring/tutors/{tutorId}/agenda`, `POST /tutoring/bookings`, `GET /tutoring/students/{studentId}/sessions`, `GET /tutoring/tutor/sessions` (sesiones del tutor autenticado), `GET /tutoring/sessions/{sessionId}`, `GET/POST /tutoring/sessions/{sessionId}/closure-report` |
+| Soporte | `GET/POST /support/tickets`, `GET /support/tickets/{ticketId}`, `PATCH /support/tickets/{ticketId}/assignment`, `/response` y `/close`; `GET /support/sla` |
 | Interna (agente IA) | `POST /internal/events`, `GET /internal/students/{id}/profile`, `GET /internal/students/{id}/subscription` |
 
 El detalle de permisos y reglas está en `docs/analisis/FLUJO_TRABAJO.md`. Los contratos de las integraciones están en `docs/reportes_integraciones/`.
@@ -266,6 +267,9 @@ El detalle de permisos y reglas está en `docs/analisis/FLUJO_TRABAJO.md`. Los c
 | `docs/reportes_integraciones/faseN.md` | Reporte de cada fase de integración |
 | `docs/analisis/ANALISIS_TECNICO.md` | Reglas de negocio, entidades, arquitectura y decisiones |
 | `docs/analisis/FLUJO_TRABAJO.md` y `CIERRE_FASE_N.md` | Plan y cierre de las fases funcionales 0 a 6 |
+| `docs/analisis/estadoactual-backend.md` | Estado actual del backend, riesgos abiertos y candidatos para próximos sprints |
+| `docs/pruebas/PRUEBAS_INSOMNIA.md` | Guion de pruebas manuales de la API. Su preparación de base de datos es anterior a Flyway: no ejecutes `schema.sql`, deja que las migraciones creen el esquema |
+| `docs/Reparaciones/` | Diagnósticos de fallos de arranque y su solución |
 | `docs/database/schema.sql` | DDL de referencia del diseño (el esquema vigente lo definen las migraciones) |
 | `AGENTS.md` | Reglas de trabajo para asistentes de código |
 

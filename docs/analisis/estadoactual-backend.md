@@ -1,22 +1,22 @@
 # Estado actual del proyecto iaTutorEDU
 
-**Corte de revisión:** 27 de noviembre de 2026  
+**Corte de revisión:** 28 de noviembre de 2026
 **Alcance:** revisión estática de la documentación, código fuente, configuración, pruebas y DDL del repositorio.  
 **Propósito:** servir como insumo para definir y priorizar nuevos sprints. No reemplaza los requisitos ni aprueba cambios de alcance.
 
 ## 1. Resumen ejecutivo
 
-El repositorio contiene el prototipo del microservicio administrativo de iaTutorEDU. Está implementado como un monolito modular Spring Boot con arquitectura hexagonal y seis módulos de negocio: identidad, académico, CRM, finanzas, operaciones e integración. La API REST está versionada en `/api/v1`; la persistencia objetivo es MySQL y el esquema actual tiene 24 tablas.
+El repositorio contiene el backend administrativo de iaTutorEDU, implementado como monolito modular Spring Boot con arquitectura hexagonal y seis módulos de negocio: identidad, académico, CRM, finanzas, operaciones e integración. La API REST está versionada en `/api/v1`; la persistencia objetivo es MySQL y el esquema inicial tiene 24 tablas. El esquema de ejecución se administra con Flyway (`V1` a `V3`) y Hibernate lo valida al arrancar.
 
-La documentación de cierre registra las fases 0 a 6 como implementadas en el prototipo y reporta 110 pruebas pasando al cierre de la fase 6. Esa verificación se hizo con H2 en modo MySQL, no con MySQL real ni con JDK 21. El alcance es todavía de prototipo: pagos y enlaces de videollamada simulados, publicación de eventos a log sin broker, ausencia de migraciones y decisiones funcionales pendientes alrededor de cancelaciones, disponibilidad, datos y permisos.
+Los reportes de integración registran las fases 0 a 3: plataforma/Flyway, Auth0, Stripe y consultas financieras del usuario. El reporte más reciente documenta 162 pruebas pasando con JDK 21 y H2; no acredita un arranque contra MySQL real ni una prueba de extremo a extremo con tenant Auth0 y Stripe. Stripe Checkout está implementado, pero no hay reembolsos automáticos; los enlaces de videollamada siguen simulados y los eventos salientes se escriben en log sin broker/outbox. Persisten decisiones funcionales pendientes sobre cancelaciones, disponibilidad, datos y permisos.
 
 **Lectura para planificación:** el siguiente sprint debería comenzar por elegir y acotar una línea de trabajo con base en los riesgos y decisiones pendientes de este documento. No asumir que todos los requisitos de los documentos fuente están cubiertos ni que una fase documentada como implementada equivale a estar lista para producción.
 
 ## 2. Contexto y fuentes revisadas
 
-El sistema aquí revisado es el backend administrativo, no el agente conversacional/RAG ni el frontend. Las fuentes funcionales y de diseño declaradas por el repositorio son `docs/Requerimientos.pdf`, `docs/Entregable 3 - Diseño.pdf`, `docs/Plan Maestro Integral de iaTutorEDU.pdf` y `docs/IPSI.pdf`. Para contrastar la implementación se revisaron `README.md`, `docs/analisis/ANALISIS_TECNICO.md`, `docs/analisis/FLUJO_TRABAJO.md`, cierres de fases 3 a 6, controladores, servicios, adaptadores de persistencia, configuración y scripts SQL.
+El sistema aquí revisado es el backend administrativo, no el agente conversacional/RAG ni el frontend. Las fuentes funcionales y de diseño declaradas por el repositorio son `docs/Requerimientos.pdf`, `docs/Entregable 3 - Diseño.pdf`, `docs/Plan Maestro Integral de iaTutorEDU.pdf` y `docs/IPSI.pdf`. Para contrastar la implementación se revisaron `README.md`, `docs/analisis/ANALISIS_TECNICO.md`, `docs/analisis/FLUJO_TRABAJO.md`, cierres de fases 3 a 6, `docs/FLUJO_AGENTES_AUTH0_STRIPE.md`, reportes de integración 0 a 3, controladores, servicios, adaptadores, migraciones Flyway y configuración.
 
-Las cifras de pruebas y el estado de fases indicados aquí son los reportados en esos documentos; esta revisión no ejecutó la suite ni conectó el sistema a una base de datos. Las observaciones sobre el código se refieren al contenido presente al momento del corte.
+Las cifras de pruebas y los resultados de fases indicados aquí son los reportados en esos documentos; esta revisión no ejecutó la suite, no conectó el sistema a una base de datos ni a proveedores externos. Las observaciones sobre el código se refieren al contenido presente al momento del corte.
 
 ## 3. Estructura y arquitectura
 
@@ -39,7 +39,7 @@ La documentación establece que las áreas se conectan a través de puertos y ad
 | `identity` | Registro e inicio de sesión, roles, perfiles de estudiante/tutor/asesor, emisión y validación JWT, alta de tutores. |
 | `academic` | Catálogo de materias, plan académico por estudiante, avance global y por materia, actividades y evaluaciones. |
 | `crm` | Expediente, estados y su historial de transiciones, asesor asignado y metadatos/verificación de documentos. No almacena archivos. |
-| `finance` | Catálogo de membresías, compras/suscripción derivada, pagos simulados, monedero y movimientos. |
+| `finance` | Catálogo de membresías, pagos Stripe, suscripción derivada, monedero y movimientos. |
 | `operations` | Reservas de tutoría, sesiones, enlaces simulados, informe de cierre, tickets y métricas SLA. |
 | `integration` | Contratos y recepción idempotente de eventos entrantes, endpoints internos de consulta y publicación saliente a log. |
 | `shared` | Seguridad común, contexto de usuario y manejo de errores. |
@@ -49,22 +49,22 @@ La documentación establece que las áreas se conectan a través de puertos y ad
 - Java con nivel de compilación objetivo 21; Spring Boot y Maven Wrapper, según `pom.xml` y `README.md`.
 - Spring MVC, Spring Data JPA, Spring Security, OAuth2 Resource Server, Bean Validation y Connector/J de MySQL. Pruebas con JUnit 5, Mockito, MockMvc y H2.
 - Base objetivo MySQL 8.0.16 o posterior, requerida por las restricciones `CHECK` del DDL.
-- `spring.jpa.hibernate.ddl-auto=validate`, `spring.sql.init.mode=never` y Open Session in View desactivado. El arranque no crea ni actualiza el esquema: la base debe prepararse por separado.
-- Variables de entorno documentadas: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `JWT_EXPIRATION_SECONDS`, `TUTORING_PRICE_PER_MINUTE`, `TUTORING_MAX_DURATION_MINUTES`, `SESSION_LINK_BASE_URL`, `INTERNAL_API_KEY` y `SERVER_PORT`.
-- El archivo de configuración de aplicación tiene cambios locales en el árbol de trabajo al corte. Revisar la configuración de credenciales y valores por defecto antes de usarla fuera del desarrollo local; no incluir secretos en documentación ni en control de versiones.
+- Autenticación de usuarios con JWT RS256 de Auth0 (issuer, audience y claim namespaced de roles); Auth0 Management API se usa para provisionar tutores y asesores. La API interna conserva autenticación independiente mediante `X-API-Key`.
+- La configuración contempla variables de MySQL, Auth0, Stripe, CORS, integración interna, tutorías y puerto. `.env` está ignorado por Git y `.env.example` documenta nombres sin valores secretos.
+- `spring.flyway.enabled=true`, `spring.jpa.hibernate.ddl-auto=validate` y `spring.sql.init.mode=never`. La aplicación aplica migraciones al arrancar y Hibernate valida el mapeo; las pruebas H2 desactivan Flyway y generan el esquema desde las entidades.
 
 ## 4. Base de datos actual
 
 ### Inventario de tablas
 
-`docs/database/schema.sql` se declara como DDL oficial. `src/main/resources/schema.sql` es una copia; al corte ambos archivos tienen el mismo SHA-256. El esquema contiene 24 tablas:
+`docs/database/schema.sql` es el DDL de referencia del diseño, pero no representa por sí solo el esquema ejecutado actual. La aplicación usa `src/main/resources/db/migration/V1__init_schema.sql`, `V2__auth0_identity.sql` y `V3__stripe_payments.sql`; ya no existe `src/main/resources/schema.sql`. V1 crea 24 tablas y V2/V3 agregan columnas, restricciones e índices sin tablas nuevas. La migración V1 elimina instrucciones destructivas del DDL de referencia.
 
 | Área | Tablas | Papel principal |
 |---|---|---|
 | Identidad | `ROL`, `USUARIO`, `ESTUDIANTE`, `TUTOR`, `ASESOR_ACADEMICO` | Credenciales, rol y perfiles vinculados al usuario. |
 | Académico | `MATERIA`, `PLAN_ACADEMICO`, `DETALLE_PLAN`, `PROGRESO_ACADEMICO`, `EVALUACION`, `ACTIVIDAD_TAREA` | Catálogo, plan y materias asociadas, avance, evaluaciones y actividades. |
 | CRM | `CRM_EXPEDIENTE`, `CRM_TRANSICION`, `DOCUMENTO` | Estado actual, auditoría de transiciones, asignación y metadatos de documentos. |
-| Finanzas | `MEMBRESIA`, `PAGO`, `MONEDERO`, `MOVIMIENTO_MONEDERO` | Catálogo, operaciones de pago, saldo y ledger de movimientos. |
+| Finanzas | `MEMBRESIA`, `PAGO`, `MONEDERO`, `MOVIMIENTO_MONEDERO` | Catálogo, pagos con estado y datos de Stripe, saldo y ledger; `MOVIMIENTO_MONEDERO.id_pago` enlaza abonos derivados de pagos. |
 | Operaciones | `RESERVA_HORA_TUTOR`, `SESION`, `REPORTE_CIERRE`, `SOPORTE` | Reservas, sesión, cierre y ticket con tiempos de SLA. |
 | Integración | `EVENTO_PROCESADO` | Clave de idempotencia y resultado de eventos entrantes procesados. |
 | Legado/diseño | `HISTORIAL_CHAT` | Tabla existente en el esquema; no equivale a un historial conversacional completo implementado en este servicio. |
@@ -81,11 +81,11 @@ La documentación establece que las áreas se conectan a través de puertos y ad
 ### Decisiones de persistencia que afectan próximos sprints
 
 - La suscripción no es una tabla: se calcula a partir de la última membresía comprada y la vigencia del pago. Una nueva compra reemplaza la anterior; no hay prorrateo ni reembolso.
-- Los movimientos del monedero no guardan referencia explícita a su pago o reserva de origen. Los cargos por reserva son definitivos; no existe flujo de liberar o revertir una retención.
+- Los movimientos del monedero pueden enlazarse a un pago (`id_pago`, añadido por V3), pero los cargos de reserva no tienen referencia a su reserva. Los cargos por reserva son definitivos; no existe flujo de liberar o revertir una retención.
 - No existen tablas de disponibilidad de tutores ni auditoría de asignaciones/reasignaciones CRM.
 - Los documentos CRM son metadatos, no archivos.
-- Los scripts SQL eliminan y recrean las tablas. No son migraciones seguras para una base con datos. No se observan migraciones versionadas en el repositorio.
-- El DDL y el esquema generado por Hibernate en pruebas son fuentes distintas. H2 prueba entidades y flujos, pero no asegura compatibilidad completa de tipos, `CHECK`, enums o `ddl-auto=validate` en MySQL.
+- `docs/database/schema.sql` conserva instrucciones destructivas y está desactualizado frente a V1–V3; no usarlo como actualización de una base. Flyway es la fuente que ejecuta la aplicación.
+- H2 prueba las entidades y flujos, pero no demuestra compatibilidad completa de migraciones, tipos, `CHECK`, enums, sensibilidad a mayúsculas ni `ddl-auto=validate` en MySQL real. El arranque real sigue pendiente según los reportes.
 
 ## 5. API y seguridad
 
@@ -93,36 +93,36 @@ Los controladores exponen rutas bajo `/api/v1`:
 
 | Área | Rutas implementadas observables |
 |---|---|
-| Identidad | `/auth/register`, `/auth/login`, `/users/{id}`, `/users/tutors` |
+| Identidad | `/users/me/sync`, `/users/{id}`, `/users/tutors`, `/users/advisors` |
 | Académico | `/academic/subjects`, `/academic/plans/{studentId}`, `/academic/progress/{studentId}`, `/academic/activities/...`, `/academic/evaluations/...` |
 | CRM | `/crm/students/{studentId}` y subrutas `status`, `transitions`, `advisor`, `documents` |
-| Finanzas | `/finance/memberships`, `/finance/wallet/...`, `/finance/subscriptions/...`, `/finance/payments/...` |
+| Finanzas | `/finance/memberships`, `/finance/me/...`, `/finance/wallet/...`, `/finance/subscriptions/...`, `/finance/payments/...`, `/payments/checkout/...`, `/webhooks/stripe` |
 | Tutorías y soporte | `/tutoring/...`, `/support/tickets...`, `/support/sla` |
 | Integración interna | `/internal/events`, `/internal/students/{id}/profile`, `/internal/students/{id}/subscription` |
 
-La documentación describe dos cadenas de seguridad independientes:
+El código configura dos cadenas de seguridad independientes:
 
-1. API pública con JWT Bearer; registro e inicio de sesión son las rutas públicas. Los casos de uso aplican permisos por rol y, en algunos recursos, pertenencia.
+1. API de usuarios con JWT Bearer emitido por Auth0; `POST /users/me/sync` sincroniza la identidad y el webhook firmado de Stripe es la ruta pública de pagos. Los casos de uso aplican permisos por rol y, en algunos recursos, pertenencia. Ya no existen el registro/login local ni `JWT_SECRET`.
 2. API interna `/api/v1/internal/**` con cabecera `X-API-Key`, separada de JWT y comparada en tiempo constante.
 
 Los errores comunes usan `ProblemDetail` / `application/problem+json`. Los cierres registran un caso conocido: IDs no numéricos en parámetros de ruta pueden terminar en 500 en vez de 400. La matriz de permisos requiere revisión: los cierres señalan que asesores consultan información de estudiantes fuera de sus expedientes asignados en áreas académica, financiera y operaciones.
 
 ## 6. Flujos funcionales presentes
 
-- **Identidad:** registro/login con contraseñas hash; roles base inicializados al arrancar. No hay endpoint de alta de ADMIN o asesor; el README describe un proceso manual en base para crear el primer administrador. El alta de tutor sí existe.
+- **Identidad:** Auth0 autentica usuarios; `POST /users/me/sync` vincula/crea la cuenta local de estudiante y sincroniza el principal. ADMIN puede provisionar tutores y asesores mediante Auth0 Management API con enlace de configuración de contraseña. La primera cuenta ADMIN debe preaprovisionarse.
 - **Académico:** catálogo y CRUD de materias, creación/edición de plan, estado por materia, avance, actividades y evaluaciones. El agente puede actualizar porcentaje por materia a través del contrato de eventos.
 - **CRM:** estados `NUEVO`, `EN_REVISION`, `DOCUMENTACION_PENDIENTE`, `ENTREVISTA`, `APROBADO`, `ACTIVO`, `INACTIVO`, `EGRESADO`; historial con actor/fecha/observación. Aprobar exige al menos un documento y que todos los registrados estén verificados.
-- **Finanzas:** recargas simuladas siempre aprobadas; compras de membresía con saldo del monedero; suscripción vigente derivada de compra. El saldo se cambia junto con su movimiento y el código bloquea la fila para operaciones monetarias.
+- **Finanzas:** recarga de monedero y compra directa de membresía vía Stripe Checkout; `PAGO` queda `PENDIENTE` hasta webhook firmado y se confirma de forma idempotente. También se conserva compra de membresía con saldo del monedero. La suscripción vigente se deriva de una compra completada. Ya no existe el endpoint de recarga simulada.
 - **Tutorías:** reserva futura, duración mínima de 15 minutos y máximo configurable (240 por defecto); validación de choques y cobertura mediante membresía o cobro al monedero. La tarifa por minuto es configuración obligatoria; se genera enlace simulado. El reporte de cierre es obligatorio para finalizar sesión/reserva.
 - **Soporte:** el estudiante crea tickets; asignación, respuesta y cierre tienen permisos definidos. El SLA se calcula con umbral documentado de 24 horas y hay endpoint de reporte.
 - **Eventos:** entrantes `NivelProgresoActualizado`, `TutorHumanoSolicitado` y `RiesgoAbandonoDetectado` se registran con idempotencia por `eventId`; se actualiza avance o se crean tickets. `SuscripcionActivada` se produce tras commit pero solo se escribe en log. Endpoints internos exponen perfil reducido y suscripción.
 
 ## 7. Estado de pruebas y despliegue
 
-`README.md` y el cierre de fase 6 reportan **110 pruebas** pasando al 13 de noviembre de 2026, cubriendo dominio, servicios con Mockito e integración HTTP con MockMvc/H2. Las pruebas no requieren una instancia MySQL y construyen el esquema desde entidades JPA. No se ha acreditado en la documentación:
+El reporte de integración fase 3 fechado el 28 de noviembre de 2026 reporta **162 pruebas** pasando con JDK 21.0.12.1 y H2, cubriendo dominio, servicios, integración HTTP y adaptadores Auth0/Stripe. Esta cifra es la evidencia documental más reciente, no una ejecución de esta revisión. Las pruebas no requieren MySQL y construyen el esquema desde entidades JPA. No se ha acreditado:
 
-- validación de arranque y `ddl-auto=validate` contra MySQL 8.0.16+ real;
-- ejecución con JDK 21 (los cierres documentan que se usó JDK 26 y compilación `--release 21`);
+- arranque con migraciones V1–V3 y `ddl-auto=validate` contra MySQL 8.0.16+ real (el reporte fase 0 validó V1 en H2, no en MySQL; las fases posteriores también dejan pendiente MySQL real);
+- ejecución real de Checkout/webhook con Stripe CLI y un tenant Auth0 configurado;
 - pruebas de concurrencia sobre MySQL para reservas, eventos duplicados y monedero;
 - pipeline de CI, imagen de contenedor, manifiestos o estrategia de despliegue y observabilidad de producción.
 
@@ -132,13 +132,13 @@ La documentación orienta a ejecutar `mvnw test`; esta revisión no ejecutó com
 
 ### Operación y producto
 
-- Pago y proveedor de videollamada son simulados; no hay Stripe ni sala real.
+- Stripe Checkout y webhook están implementados, pero no hay reembolsos automáticos ni evidencia de validación de extremo a extremo con Stripe. El proveedor de videollamada sigue simulado.
 - No hay cancelación de reserva, ausencia, extensión, reembolso ni liberación de cargo.
 - No se modela disponibilidad declarada/bloqueo de horarios de tutor. Con membresía la cobertura de sesiones es ilimitada.
 - No se guardan inicio y fin reales ni incidencias de las clases; la facturación usa minutos reservados.
 - El cierre de sesión se permite una vez iniciada, sin verificar el fin real.
 - El soporte almacena una respuesta, no un hilo; no hay alertas previas al vencimiento del SLA.
-- No existe flujo de alta de asesores ni de restablecimiento/cambio de contraseña inicial del tutor.
+- No existe flujo para dar de alta otro ADMIN ni recuperar/provisionar acceso de una cuenta staff de manera autónoma desde la aplicación; el enlace de contraseña inicial para tutor/asesor depende de Auth0 Management API configurada.
 - La alerta por siete días de inactividad descrita en requisitos no está implementada; tampoco se instrumenta actividad de acceso para esa regla.
 
 ### Integración
@@ -177,8 +177,8 @@ La siguiente lista es un inventario para refinamiento, no una priorización apro
 
 | Línea candidata | Resultado verificable posible | Dependencias/decisiones |
 |---|---|---|
-| Validación técnica de plataforma | Arranque y validación del esquema con MySQL objetivo y JDK 21; lista de incompatibilidades corregida/documentada. | Instancia MySQL de prueba, versión de JDK y configuración segura. |
-| Gestión de esquema | Migraciones incrementales y procedimiento de actualización de base con datos; dejar el script recreador claramente limitado a inicialización local. | Herramienta y política de migraciones; revisión de datos preexistentes. |
+| Validación técnica de plataforma | Repetir la suite con JDK 21 como validación de mantenimiento y registrar el entorno. | Versión de JDK y configuración segura. |
+| Validación de persistencia | Aplicar V1–V3 en MySQL 8.0.16+ real con `ddl-auto=validate`, documentar versiones y resolver discrepancias. | Instancia MySQL de prueba y configuración segura. |
 | Autorización y privacidad | Matriz de permisos revisada e implementada; política aprobada para contexto de tickets, retención y eliminación. | Decisiones de negocio/privacidad y pruebas por rol. |
 | Ciclo de reserva y finanzas | Reglas definidas e implementadas para cancelación, liberación/devolución, no asistencia, medición real y trazabilidad entre cargo y reserva. | Reglas comerciales y posibles cambios de esquema. |
 | Disponibilidad de tutor | Modelo y API de disponibilidad, bloqueos y validación de horarios acordes al producto. | Reglas de horario, zona horaria y edición por tutor/administrador. |
@@ -192,7 +192,8 @@ La siguiente lista es un inventario para refinamiento, no una priorización apro
 - Diseño: `docs/Entregable 3 - Diseño.pdf` y `docs/analisis/ANALISIS_TECNICO.md`.
 - Fases y decisiones del prototipo: `docs/analisis/FLUJO_TRABAJO.md` y `docs/analisis/CIERRE_FASE_3.md` a `CIERRE_FASE_6.md`.
 - Contratos de pruebas manuales: `docs/pruebas/PRUEBAS_INSOMNIA.md`.
-- Esquema MySQL: `docs/database/schema.sql`; copia en recursos: `src/main/resources/schema.sql`.
+- Esquema de ejecución: `src/main/resources/db/migration/V1__init_schema.sql` a `V3__stripe_payments.sql`; DDL de referencia (desactualizado): `docs/database/schema.sql`.
+- Reportes actuales de integración: `docs/FLUJO_AGENTES_AUTH0_STRIPE.md` y `docs/reportes_integraciones/fase0.md` a `fase3.md`.
 - Instrucciones de trabajo: `AGENTS.md`.
 
 ## 12. Criterio de mantenimiento de este documento

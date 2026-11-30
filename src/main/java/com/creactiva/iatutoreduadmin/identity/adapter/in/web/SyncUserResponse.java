@@ -8,9 +8,15 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * solo cuando esta llamada creo al estudiante (el frontend decide /diagnostico vs /dashboard).
  */
 public record SyncUserResponse(@JsonProperty("isNewStudent") boolean isNewStudent,
-                               Integer userId, String name, String email, String role) {
+                               Long userId, String name, String email, String role,
+                               Long studentId, Long tutorId, Long advisorId) {
     public static SyncUserResponse from(UserSyncService.SyncResult result) {
-        return new SyncUserResponse(result.newStudent(), result.account().id(), result.account().name(),
-                result.account().email(), result.account().role());
+        var account = result.account();
+        return new SyncUserResponse(result.newStudent(), asLong(account.id()), account.name(), account.email(),
+                account.role(), asLong(account.studentId()), asLong(account.tutorId()), asLong(account.advisorId()));
+    }
+
+    private static Long asLong(Integer id) {
+        return id == null ? null : id.longValue();
     }
 }

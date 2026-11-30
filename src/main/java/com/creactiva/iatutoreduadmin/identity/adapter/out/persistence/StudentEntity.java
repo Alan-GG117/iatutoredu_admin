@@ -19,4 +19,5 @@ public class StudentEntity {
         this.user = user; this.academicProgram = academicProgram; this.status = "NUEVO";
     }
     public String getStatus() { return status; }
+    public Integer getId() { return id; }
 }

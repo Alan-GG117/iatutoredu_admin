@@ -58,13 +58,20 @@ class UserSyncApiIntegrationTest {
                 .andExpect(jsonPath("$.role").value("ESTUDIANTE"))
                 .andExpect(jsonPath("$.email").value(email.toLowerCase()))
                 .andExpect(jsonPath("$.name").value("Alumno Prueba"))
+                .andExpect(jsonPath("$.studentId").isNumber())
+                .andExpect(jsonPath("$.tutorId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.advisorId").value(org.hamcrest.Matchers.nullValue()))
                 .andReturn().getResponse().getContentAsString();
         int userId = JsonPath.read(first, "$.userId");
+        int studentId = JsonPath.read(first, "$.studentId");
 
         mvc.perform(post(SYNC).with(token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.isNewStudent").value(false))
-                .andExpect(jsonPath("$.userId").value(userId));
+                .andExpect(jsonPath("$.userId").value(userId))
+                .andExpect(jsonPath("$.studentId").value(studentId))
+                .andExpect(jsonPath("$.tutorId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.advisorId").value(org.hamcrest.Matchers.nullValue()));
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM USUARIO WHERE auth0_sub = ?", Integer.class, subject))
                 .isEqualTo(1);
@@ -102,6 +109,9 @@ class UserSyncApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.isNewStudent").value(false))
                 .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.studentId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.tutorId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.advisorId").value(org.hamcrest.Matchers.nullValue()))
                 .andReturn().getResponse().getContentAsString();
         int userId = JsonPath.read(body, "$.userId");
 
@@ -109,6 +119,31 @@ class UserSyncApiIntegrationTest {
                 .isEqualTo(subject);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ESTUDIANTE WHERE id_usuario = ?", Integer.class, userId))
                 .isZero();
+    }
+
+    @Test
+    void syncReturnsExistingTutorAndAdvisorProfileIds() throws Exception {
+        String tutorSubject = "auth0|" + UUID.randomUUID();
+        int tutorId = insertStaffAccount(tutorSubject, "TUTOR", "tutor-" + UUID.randomUUID() + "@example.com");
+        mvc.perform(post(SYNC).with(auth0User(tutorSubject, "ignored-tutor@example.com", true, "TUTOR")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isNewStudent").value(false))
+                .andExpect(jsonPath("$.role").value("TUTOR"))
+                .andExpect(jsonPath("$.studentId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.tutorId").value(tutorId))
+                .andExpect(jsonPath("$.advisorId").value(org.hamcrest.Matchers.nullValue()));
+
+        String advisorSubject = "auth0|" + UUID.randomUUID();
+        int advisorId = insertStaffAccount(advisorSubject, "ASESOR_ACADEMICO",
+                "asesor-" + UUID.randomUUID() + "@example.com");
+        mvc.perform(post(SYNC).with(auth0User(advisorSubject, "ignored-advisor@example.com", true,
+                        "ASESOR_ACADEMICO")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isNewStudent").value(false))
+                .andExpect(jsonPath("$.role").value("ASESOR_ACADEMICO"))
+                .andExpect(jsonPath("$.studentId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.tutorId").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.advisorId").value(advisorId));
     }
 
     @Test
@@ -181,6 +216,21 @@ class UserSyncApiIntegrationTest {
         jdbc.update("INSERT INTO ESTUDIANTE (id_usuario, programa_academico, estatus) VALUES (?, ?, ?)",
                 userId, "Bachillerato", "ACTIVO");
         return userId;
+    }
+
+    private int insertStaffAccount(String subject, String role, String email) {
+        Integer roleId = jdbc.queryForObject("SELECT id_rol FROM ROL WHERE nombre = ?", Integer.class, role);
+        jdbc.update("INSERT INTO USUARIO (id_rol, auth0_sub, nombre, correo, contrasena_hash, fecha_registro) "
+                + "VALUES (?, ?, ?, ?, NULL, CURRENT_TIMESTAMP)", roleId, subject, "Cuenta " + role, email);
+        Integer userId = jdbc.queryForObject("SELECT id_usuario FROM USUARIO WHERE auth0_sub = ?", Integer.class,
+                subject);
+        if ("TUTOR".equals(role)) {
+            jdbc.update("INSERT INTO TUTOR (id_usuario, especialidad) VALUES (?, ?)", userId, "Matematicas");
+            return jdbc.queryForObject("SELECT id_tutor FROM TUTOR WHERE id_usuario = ?", Integer.class, userId);
+        }
+        jdbc.update("INSERT INTO ASESOR_ACADEMICO (id_usuario, region_asignada) VALUES (?, ?)", userId, "Norte");
+        return jdbc.queryForObject("SELECT id_asesor FROM ASESOR_ACADEMICO WHERE id_usuario = ?", Integer.class,
+                userId);
     }
 
     private static RequestPostProcessor auth0User(String subject, String email, boolean verified, String role) {

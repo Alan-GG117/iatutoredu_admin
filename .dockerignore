@@ -1,0 +1,22 @@
+# Secretos: nunca deben entrar al contexto de construcción
+.env
+*.env
+!.env.example
+
+# Salidas de compilación y archivos locales
+target/
+.mvn/wrapper/maven-wrapper.jar
+.git/
+.gitignore
+.gitattributes
+.idea/
+.vscode/
+*.iml
+
+# No se necesitan para construir la imagen
+docs/
+*.md
+docker-compose.yml
+Dockerfile
+.dockerignore
+mvnw.cmd
