@@ -1,22 +1,69 @@
-# Secretos: nunca deben entrar al contexto de construcción
-.env
-*.env
-!.env.example
+# ==========================================================
+# Contexto de construcción de la imagen Docker.
+# Solo se necesitan: mvnw, .mvn/, pom.xml y src/main/.
+# Todo lo demás se excluye, empezando por cualquier archivo con secretos.
+# ==========================================================
 
-# Salidas de compilación y archivos locales
-target/
-.mvn/wrapper/maven-wrapper.jar
+# ---------- Secretos y credenciales ----------
+# Variables de entorno locales (.env, .env.local, prod.env, ...). La plantilla tampoco hace falta.
+**/.env
+**/.env.*
+**/*.env
+# Llaves, certificados y almacenes de llaves
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/*.truststore
+**/*.crt
+**/*.cer
+# Archivos de credenciales y configuraciones locales con valores reales
+**/*secret*
+**/*credential*
+**/application-local*.properties
+**/application-local*.yml
+# Configuración de herramientas con tokens o datos de cuenta
+**/.aws/
+**/.docker/
+**/.npmrc
+**/.netrc
+**/settings.xml
+.claude/
+
+# ---------- Historial y metadatos del repositorio ----------
 .git/
 .gitignore
 .gitattributes
+
+# ---------- Salidas de compilación, logs y temporales ----------
+target/
+**/*.log
+**/*.tmp
+.mvn/wrapper/maven-wrapper.jar
+
+# ---------- IDE y sistema operativo ----------
 .idea/
 .vscode/
 *.iml
+*.iws
+*.ipr
+.settings/
+.project
+.classpath
+.factorypath
+**/.DS_Store
+**/Thumbs.db
 
-# No se necesitan para construir la imagen
+# ---------- No se necesitan para construir la imagen ----------
+# Pruebas: la imagen se construye con -DskipTests; se ejecutan aparte con ./mvnw test
+src/test/
+# Documentación (incluye logs con trazas y rutas locales en docs/logs/)
 docs/
 *.md
-docker-compose.yml
-Dockerfile
+HELP.md
+docker-compose*.yml
+Dockerfile*
 .dockerignore
 mvnw.cmd
