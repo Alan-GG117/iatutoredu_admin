@@ -13,9 +13,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /**
- * Alta de TUTOR y ASESOR_ACADEMICO por un ADMIN (la autorizacion se aplica en el adaptador web):
+ * Alta de TUTOR, ASESOR_ACADEMICO y ADMIN por un ADMIN (la autorizacion se aplica en el adaptador web):
  * crea la cuenta en el proveedor de identidad con su rol y un enlace para definir contrasena, y despues
- * persiste USUARIO + perfil con el {@code auth0_sub} devuelto.
+ * persiste USUARIO + perfil (ADMIN no tiene) con el {@code auth0_sub} devuelto.
  */
 @Service
 public class StaffProvisioningService {

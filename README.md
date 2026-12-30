@@ -14,7 +14,7 @@ Este servicio gestiona todo lo que no es conversación con el agente IA:
 > - Fases funcionales 0 a 6 implementadas.
 > - Integraciones externas: esquema versionado con Flyway, autenticación delegada en Auth0, cobros reales con Stripe Checkout en modo Test y consultas financieras del estudiante autenticado (`/api/v1/finance/me/*`). Ver `docs/reportes_integraciones/`.
 > - La suite de pruebas (163 pruebas) pasa en verde con JDK 21 sobre H2.
-> - Falta acreditar el arranque y las migraciones V1→V3 contra MySQL 8.0 real.
+> - Falta acreditar el arranque y las migraciones V1→V4 contra MySQL 8.0 real.
 
 ## Tecnologías
 
@@ -116,8 +116,9 @@ No hay que ejecutar ningún script a mano: al arrancar, **Flyway** aplica en ord
 | `V1__init_schema.sql` | Esquema inicial (tablas en MAYÚSCULAS, sin instrucciones destructivas) |
 | `V2__auth0_identity.sql` | `USUARIO.auth0_sub` (único), contraseña local opcional, roles base |
 | `V3__stripe_payments.sql` | `PAGO` (`moneda`, `estado` con `CHECK`, `stripe_session_id`, `stripe_payment_intent_id`), `MOVIMIENTO_MONEDERO.id_pago` y `EVENTO_PROCESADO.id_evento` ampliado a `VARCHAR(255)` |
+| `V4__admin_user_status.sql` | `USUARIO.activo` (`FALSE` = cuenta bloqueada en Auth0) |
 
-Para cambiar el esquema, crea una nueva migración `V4__...sql`; nunca edites una ya aplicada. `docs/database/schema.sql` es solo el DDL de referencia del diseño original y no se ejecuta.
+Para cambiar el esquema, crea una nueva migración `V5__...sql`; nunca edites una ya aplicada. `docs/database/schema.sql` es solo el DDL de referencia del diseño original y no se ejecuta.
 
 ### 4. Auth0
 
@@ -131,16 +132,17 @@ Configuración en el panel de Auth0, una sola vez por tenant:
    - Debe inyectar los roles en el access token bajo `<AUTH0_CLAIMS_NAMESPACE>roles` (por defecto `https://api.iatutoredu.com/roles`).
    - Si el usuario no tiene roles, asigna `['ESTUDIANTE']`.
 4. **ADMIN:**
-   - Pre-créalo en Auth0 y asígnale el rol `ADMIN`. No hay endpoint de registro de administradores.
+   - Pre-créalo en Auth0 y asígnale el rol `ADMIN`. Solo hace falta para el primero: los demás se crean con `POST /api/v1/admin/users`.
    - Su primera llamada a `POST /api/v1/users/me/sync` lo vincula en MySQL.
 5. **App Machine-to-Machine:**
-   - Debe estar autorizada para la Management API con los scopes `create:users`, `read:roles`, `create:role_members` y `create:user_tickets`.
+   - Debe estar autorizada para la Management API con los scopes `create:users`, `read:users`, `update:users`, `read:roles`, `create:role_members`, `delete:role_members` y `create:user_tickets`.
    - Sus credenciales van en `AUTH0_MGMT_CLIENT_ID` y `AUTH0_MGMT_CLIENT_SECRET`.
 
 Flujo de usuarios:
 - **Estudiantes:** se registran con Universal Login. Luego el frontend llama a `POST /api/v1/users/me/sync`, que es idempotente: crea `USUARIO` + `ESTUDIANTE` e indica si es un registro nuevo.
-- **Respuesta de `/users/me/sync`** (para cualquier rol): `{isNewStudent, userId, name, email, role, studentId, tutorId, advisorId}`. Solo viene informado el id de perfil que corresponde al rol; los demás llegan en `null` (un ADMIN no tiene ninguno). El frontend usa estos ids en las rutas `/{studentId}` y `/{tutorId}`.
+- **Respuesta de `/users/me/sync`** (para cualquier rol): `{isNewStudent, userId, name, email, role, studentId, tutorId, advisorId}`. Los perfiles que el usuario no tiene llegan en `null`. Si un ADMIN le cambió el rol, conserva los ids de sus perfiles anteriores: decide siempre por `role`. El frontend usa estos ids en las rutas `/{studentId}` y `/{tutorId}`.
 - **Tutores y asesores:** los da de alta un ADMIN con `POST /api/v1/users/tutors` y `/advisors`. El backend los crea en Auth0, les asigna el rol y genera el enlace para que definan su contraseña.
+- **Gestión de usuarios (ADMIN)** en `/api/v1/admin/users`: listado, detalle, alta (también de `ADMIN`), edición, bloqueo, cambio de rol y restablecimiento de contraseña. Contratos en `docs/reportes_integraciones/gestion_usuarios_admin.md`.
 
 ### 5. Stripe
 
@@ -219,6 +221,7 @@ Todos cuelgan de `/api/v1`.
 | Área | Rutas |
 |---|---|
 | Usuarios | `POST /users/me/sync`, `GET /users/{id}`, `POST /users/tutors` y `POST /users/advisors` (ADMIN) |
+| Gestión de usuarios (ADMIN) | `GET/POST /admin/users`, `GET/PATCH /admin/users/{id}`, `PATCH /admin/users/{id}/status` y `/role`, `POST /admin/users/{id}/password-reset` |
 | Materias | `GET/POST /academic/subjects`, `GET/PUT/DELETE /academic/subjects/{id}` |
 | Plan académico | `GET/POST/PUT /academic/plans/{studentId}`, `PATCH /academic/plans/{studentId}/subjects/{subjectId}` |
 | Trayectoria | `GET /academic/progress/{studentId}`; `GET/POST /academic/activities/{studentId}`, `PATCH /academic/activities/{studentId}/{activityId}/complete`; `GET/POST /academic/evaluations/{studentId}` |
@@ -275,7 +278,7 @@ El detalle de permisos y reglas está en `docs/analisis/FLUJO_TRABAJO.md`. Los c
 
 ## Limitaciones conocidas
 
-- Falta validar el arranque y las migraciones V1→V3 contra MySQL 8.0 real, así como la concurrencia de webhooks duplicados sobre InnoDB.
+- Falta validar el arranque y las migraciones V1→V4 contra MySQL 8.0 real, así como la concurrencia de webhooks duplicados sobre InnoDB.
 - Sin broker de mensajería ni outbox: el agente todavía no recibe `SuscripcionActivada`.
 - Sin reembolsos ni cancelaciones automáticas en Stripe. El estado `REEMBOLSADO` está reservado.
 - La liga de la clase en línea es simulada, y no hay cancelación de reservas.

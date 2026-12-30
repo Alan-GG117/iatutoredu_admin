@@ -1,6 +1,7 @@
 package com.creactiva.iatutoreduadmin.identity.adapter.out.persistence;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.LocalDateTime;
@@ -22,6 +23,9 @@ public class UserEntity {
     /** Ya no se gestionan contrasenas locales (Auth0); se conserva la columna para cuentas previas. */
     @Column(name = "contrasena_hash", length = 255)
     private String passwordHash;
+    /** Falso si la cuenta esta bloqueada (V4); refleja {@code blocked} de Auth0. */
+    @Column(name = "activo", nullable = false) @ColumnDefault("true")
+    private boolean active = true;
     @CreationTimestamp @Column(name = "fecha_registro", updatable = false)
     private LocalDateTime registeredAt;
 
@@ -34,5 +38,9 @@ public class UserEntity {
     public String getAuth0Sub() { return auth0Sub; }
     public String getName() { return name; }
     public String getEmail() { return email; }
+    public boolean isActive() { return active; }
+    public void updateProfile(String name, String email) { this.name = name; this.email = email; }
+    public void changeActive(boolean active) { this.active = active; }
+    public void changeRole(RoleEntity role) { this.role = role; }
     public void linkAuth0Sub(String auth0Sub) { this.auth0Sub = auth0Sub; }
 }

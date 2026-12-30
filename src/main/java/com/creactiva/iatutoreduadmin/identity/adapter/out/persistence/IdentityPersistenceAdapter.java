@@ -4,12 +4,19 @@ import com.creactiva.iatutoreduadmin.identity.application.port.out.IdentityPort;
 import com.creactiva.iatutoreduadmin.identity.domain.Account;
 import com.creactiva.iatutoreduadmin.identity.domain.StaffAccount;
 import com.creactiva.iatutoreduadmin.identity.domain.StaffRole;
+import com.creactiva.iatutoreduadmin.identity.domain.UserPage;
+import com.creactiva.iatutoreduadmin.identity.domain.UserRole;
+import com.creactiva.iatutoreduadmin.identity.domain.UserSummary;
 import com.creactiva.iatutoreduadmin.shared.exception.ApiException;
 import com.creactiva.iatutoreduadmin.shared.security.CurrentUser;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Locale;
 import java.util.Optional;
 
 @Repository
@@ -56,8 +63,7 @@ public class IdentityPersistenceAdapter implements IdentityPort {
     @Override
     @Transactional
     public Account linkAuth0Sub(Integer userId, String auth0Sub) {
-        UserEntity user = users.findById(userId).orElseThrow(() ->
-                new ApiException(HttpStatus.NOT_FOUND, "No se encontro el usuario."));
+        UserEntity user = user(userId);
         user.linkAuth0Sub(auth0Sub);
         return toAccount(users.saveAndFlush(user));
     }
@@ -84,8 +90,74 @@ public class IdentityPersistenceAdapter implements IdentityPort {
         Integer profileId = switch (staffRole) {
             case TUTOR -> tutors.saveAndFlush(new TutorEntity(user, profileValue)).getId();
             case ASESOR_ACADEMICO -> advisors.saveAndFlush(new AcademicAdvisorEntity(user, profileValue)).getId();
+            case ADMIN -> null;
         };
         return new StaffAccount(toAccount(user), staffRole, profileId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserPage search(UserRole role, Boolean active, String text, int page, int size) {
+        Page<UserEntity> found = users.search(role == null ? null : role.name(), active, likePattern(text),
+                PageRequest.of(page, size, Sort.by("id")));
+        return new UserPage(found.map(user -> new UserSummary(user.getId(), user.getName(), user.getEmail(),
+                user.getRole().getName(), user.isActive())).getContent(),
+                page, size, found.getTotalElements(), found.getTotalPages());
+    }
+
+    @Override
+    @Transactional
+    public Account updateProfile(Integer userId, String name, String email) {
+        UserEntity user = user(userId);
+        user.updateProfile(name, email);
+        return toAccount(users.saveAndFlush(user));
+    }
+
+    @Override
+    @Transactional
+    public Account updateActive(Integer userId, boolean active) {
+        UserEntity user = user(userId);
+        user.changeActive(active);
+        return toAccount(users.saveAndFlush(user));
+    }
+
+    @Override
+    @Transactional
+    public Account changeRole(Integer userId, UserRole newRole, String pendingProfileValue) {
+        UserEntity user = user(userId);
+        user.changeRole(role(newRole.name()));
+        users.saveAndFlush(user);
+        switch (newRole) {
+            case ESTUDIANTE -> {
+                if (students.findByUser_Id(userId).isEmpty()) {
+                    students.saveAndFlush(new StudentEntity(user, pendingProfileValue));
+                }
+            }
+            case TUTOR -> {
+                if (tutors.findByUser_Id(userId).isEmpty()) {
+                    tutors.saveAndFlush(new TutorEntity(user, pendingProfileValue));
+                }
+            }
+            case ASESOR_ACADEMICO -> {
+                if (advisors.findByUser_Id(userId).isEmpty()) {
+                    advisors.saveAndFlush(new AcademicAdvisorEntity(user, pendingProfileValue));
+                }
+            }
+            case ADMIN -> { /* Sin perfil especializado. */ }
+        }
+        return toAccount(user);
+    }
+
+    /** Busqueda literal: escapa los comodines de LIKE con {@code !}. */
+    private static String likePattern(String text) {
+        if (text == null) return null;
+        String literal = text.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return "%" + literal + "%";
+    }
+
+    private UserEntity user(Integer id) {
+        return users.findById(id).orElseThrow(() ->
+                new ApiException(HttpStatus.NOT_FOUND, "No se encontro el usuario."));
     }
 
     private RoleEntity role(String name) {
@@ -100,6 +172,6 @@ public class IdentityPersistenceAdapter implements IdentityPort {
         return new Account(user.getId(), user.getAuth0Sub(), user.getName(), user.getEmail(),
                 user.getRole().getName(), student.map(StudentEntity::getStatus).orElse(null),
                 student.map(StudentEntity::getId).orElse(null), tutor.map(TutorEntity::getId).orElse(null),
-                advisor.map(AcademicAdvisorEntity::getId).orElse(null));
+                advisor.map(AcademicAdvisorEntity::getId).orElse(null), user.isActive());
     }
 }
